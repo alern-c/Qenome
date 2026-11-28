@@ -363,17 +363,36 @@ CANONICAL_FILES = {
         'const cli_control = @import("control.zig");\n'
     ),
     "src/cli/tests.zig": (
-        'const std = @import("std");\n'
-        'const cli = @import("../cli.zig");\n'
-        'const db = @import("../db.zig");\n'
-        'const sqlite = @import("../sqlite.zig");\n'
-        'const cli_comparison = @import("comparison.zig");\n'
-        'const cli_control = @import("control.zig");\n'
-        'const cli_d1 = @import("d1.zig");\n'
-        'const cli_suggest = @import("suggest.zig");\n'
-        'const cli_seed = @import("seed.zig");\n'
-        'const cli_record = @import("record.zig");\n'
+        "comptime {\n"
+        '    _ = @import("args_tests.zig");\n'
+        '    _ = @import("comparison_tests.zig");\n'
+        '    _ = @import("report_tests.zig");\n'
+        '    _ = @import("json_tests.zig");\n'
+        '    _ = @import("d1_cli_tests.zig");\n'
+        '    _ = @import("warning_tests.zig");\n'
+        '    _ = @import("migration_tests.zig");\n'
+        '    _ = @import("batch_tests.zig");\n'
+        '    _ = @import("suggest_tests.zig");\n'
+        '    _ = @import("seed_tests.zig");\n'
+        '    _ = @import("write_tests.zig");\n'
+        '    _ = @import("record_cli_tests.zig");\n'
+        '    _ = @import("audit_tests.zig");\n'
+        "}\n"
     ),
+    "src/cli/tests_support.zig": 'const std = @import("std");\n',
+    "src/cli/args_tests.zig": 'const std = @import("std");\n',
+    "src/cli/comparison_tests.zig": 'const std = @import("std");\n',
+    "src/cli/report_tests.zig": 'const std = @import("std");\n',
+    "src/cli/json_tests.zig": 'const std = @import("std");\n',
+    "src/cli/d1_cli_tests.zig": 'const std = @import("std");\n',
+    "src/cli/warning_tests.zig": 'const std = @import("std");\n',
+    "src/cli/migration_tests.zig": 'const std = @import("std");\n',
+    "src/cli/batch_tests.zig": 'const std = @import("std");\n',
+    "src/cli/suggest_tests.zig": 'const std = @import("std");\n',
+    "src/cli/seed_tests.zig": 'const std = @import("std");\n',
+    "src/cli/write_tests.zig": 'const std = @import("std");\n',
+    "src/cli/record_cli_tests.zig": 'const std = @import("std");\n',
+    "src/cli/audit_tests.zig": 'const std = @import("std");\n',
     "src/cli/usage_text.zig": 'pub const body = "";\n',
     "src/cli/skill.zig": (
         'const std = @import("std");\n'
@@ -465,7 +484,7 @@ def expect_rejected(name, code, output, rule, mention=None):
 def main():
     code, output = case(None)
     expect_clean("the smallest approved tree passes", code, output)
-    expect("the whole tree is checked", "(77 files checked" in output, output.strip())
+    expect("the whole tree is checked", "(91 files checked" in output, output.strip())
 
     code, output = case(lambda root: os.remove(os.path.join(root, "src/cli/tests.zig")))
     expect_rejected("a missing test file fails", code, output, "missing-file", "src/cli/tests.zig")
