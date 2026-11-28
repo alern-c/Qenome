@@ -78,7 +78,7 @@ Exit status 7: the report was written, and at least one query is a likely full s
 ```text
 baseline rank: 2 queries
 database: testdata/generated/bill-spiked/app.db
-sqlite: 3.53.4
+sqlite: 3.54.1
 likely full scans: 1
 note: rows read x runs is a relative indicator, not a bill
 
@@ -203,7 +203,7 @@ database: testdata/generated/bill-spiked/app.db
 select: testdata/generated/bill-spiked/manifest/queries/q001.sql
 index: testdata/generated/bill-spiked/0002_note.sql
 seed-data: testdata/generated/bill-spiked/seed.json
-sqlite: 3.53.4
+sqlite: 3.54.1
 
 Steps
           rows baseline read variant read    ratio  verdict     result       plan    median

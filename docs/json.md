@@ -378,7 +378,7 @@ Semantics and limits:
 | `timing.noise_band` | Emitted; method, pairs, threshold_ns |
 | `timing.confidence_interval` | Emitted as object or null; method, level, coverage, lower_ns, upper_ns |
 | `warnings` | Emitted. Each element is `{ "code", "message" }` |
-| `sqlite.bundled_version`, `sqlite.db_header_version` | Not emitted. Reserved. Until `sqlite` exists, the bundled version is `environment.sqlite_version`. With `--d1`, `d1.sqlite_version` is the local D1 engine version string (`3.53.4`) |
+| `sqlite.bundled_version`, `sqlite.db_header_version` | Not emitted. Reserved. Until `sqlite` exists, the bundled version is `environment.sqlite_version`. With `--d1`, `d1.sqlite_version` is the local D1 engine version Qenome expects (`3.54.1`) |
 
 A reader must not require a reserved field. If a reserved field appears, its outer name matches this file. The timing evidence keys below are now defined. Only the SQLite detail fields remain reserved.
 
@@ -544,7 +544,7 @@ The comparison object's `exit_code` is `0`, `3`, or `4`. The process can still e
 | `plan_unreadable` | 1 | Check the SELECT against this database |
 | `database_unreadable` | 1 | The file exists, is SQLite, and is not locked |
 | `snapshot_locked` | 1 | Close other connections and rerun |
-| `snapshot_failed` | 1 | Check space and permissions, then rerun |
+| `snapshot_failed` | 1 | Check space and permissions, then rerun. SQLite also reports a schema it reads as malformed here |
 | `workspace_failed` | 1 | The temporary directory must be writable |
 | `size_unreadable` | 1 | Rerun |
 | `index_timeout` | 124 | Raise `--timeout-ms` or simplify the index |

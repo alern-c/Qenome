@@ -148,6 +148,7 @@ PRODUCTION_IMPORTS = {
     ],
     "src/cli/workspace.zig": [
         "src/db.zig",
+        "src/result.zig",
         "src/cli/comparison.zig",
         "src/cli/control.zig",
         "src/cli/query.zig",

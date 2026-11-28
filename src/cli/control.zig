@@ -390,7 +390,7 @@ pub fn classifyError(message: []const u8) ErrorClass {
         return .{ .code = "snapshot_locked", .hint = "Close other connections to the database and rerun." };
     }
     if (std.mem.indexOf(u8, message, "cannot copy") != null) {
-        return .{ .code = "snapshot_failed", .hint = "Check disk space and permissions on the temporary directory, then rerun." };
+        return .{ .code = "snapshot_failed", .hint = "Check disk space and permissions on the temporary directory, or the database schema if SQLite reports it malformed, then rerun." };
     }
     if (std.mem.indexOf(u8, message, "cannot read the size") != null) {
         return .{ .code = "size_unreadable", .hint = "Rerun. If it repeats, the temporary copy could not be stat'ed." };

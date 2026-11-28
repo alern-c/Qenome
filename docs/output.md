@@ -71,7 +71,7 @@ Main keys:
 | `timing` | `rounds`, `variant_faster_rounds`, `ratio`, and `baseline` / `variant` with `median_ns`, `p25_ns`, `p75_ns`, `min_ns`, `max_ns`. `null` when not timed; `ratio` is `null` when the baseline median is `0`. `noise_band`, `confidence_interval`, `median_difference_ns`, `effect`, and `unavailable_reason` describe the timing evidence below |
 | `size_bytes` | `baseline`, `variant`, and `increase` (the whole database file, not the index alone; with `--migration`, the bytes in use instead, see [Batch comparisons](batch.md#batch-comparisons)) |
 | `inputs` | `database`, `select`, and `index_sql` paths. With `--write`, `write` replaces `select` |
-| `d1` | Present only with `--d1`: `binding`, `config`, `database_id`, `local_database`, `sqlite_version` (D1's 3.53.4), `sqlite_version_note`, and `caution` |
+| `d1` | Present only with `--d1`: `binding`, `config`, `database_id`, `local_database`, `sqlite_version` (the D1 local engine version Qenome expects: 3.54.1), `sqlite_version_note`, and `caution` |
 | `environment` | `qenome_version` (the same version as `--version`, from `build.zig.zon`), `sqlite_version`, `sqlite_source_id`, `zig_version`, `build_mode`, `os`, `arch`, `work_dir_parent` |
 | `measurement` | Timing conditions: `runs_per_copy` (timed rounds per copy; `0` when not timed), `warmup`, `order`, `scope`, `cache`. With `--write`, `runs_per_copy` is the number of rolled-back executions per copy |
 | `binds` | `number` and `type`; text also has `text_bytes`. `value` appears only with `--show-binds` |

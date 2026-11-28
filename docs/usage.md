@@ -143,7 +143,7 @@ database: app.db
 select: select.sql
 index: index.sql
 seed-data: seed.json
-sqlite: 3.53.4
+sqlite: 3.54.1
 work-dir-parent: <work-dir-parent>
 
 Steps
@@ -231,7 +231,7 @@ Qenome stops with status 4, prints the reason on stderr, and writes nothing to s
 
 Every `--d1` comparison prints two facts in all formats:
 
-- the bundled SQLite used for the comparison is 3.53.4, the same version D1's local engine runs, but the two builds use different compile options, so plans and times can differ. D1 rejects `select sqlite_version()`, so 3.53.4 comes from the version string in wrangler's local engine;
+- the bundled SQLite used for the comparison is 3.54.1, the version D1's local engine runs in wrangler 4.169.0 (a local database written by an older wrangler can be an older SQLite), but the two builds use different compile options, so plans and times can differ. D1 rejects `select sqlite_version()`, so 3.54.1 comes from the version string in wrangler's local engine;
 - the times are measured on the local copy, not on production D1, and do not promise the speed of a deployed database.
 
 Sections for other environments (`[env.<name>]`) and custom persist paths (`--persist-to`) are not read.

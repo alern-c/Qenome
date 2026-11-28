@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The bundled SQLite amalgamation is now 3.54.1, the same version D1's local engine runs (the workerd in wrangler 4.169.0), so `--db` and `--d1` compare on the same SQLite version. The `--suggest` expert files and the workerd row-count patch are updated with it; `vendor/sqlite3/PROVENANCE.txt` and `NOTICE` record the new release and hashes. The plan text and the row counts are unchanged in the accuracy corpus and the goldens; `sqlite_version`, `sqlite_source_id`, `d1.sqlite_version`, and the usage text name 3.54.1.
+- A `--suggest` run on a database whose schema SQLite 3.54.1 reads as malformed now stops when the database is copied with `snapshot_failed` (exit `1`), before the schema preflight that reported `suggest_schema_rejected`. The snapshot error escapes control characters. The preflight still rejects an expert virtual table and the other schema entries SQLite can read.
 - Building from source needs Zig 0.17.1 instead of 0.17.0: `minimum_zig_version` in `build.zig.zon`, which CI resolves the exact compiler from and `scripts/check_all.py` compares with `zig version`, and the same version in `AGENTS.md`, `CONTRIBUTING.md`, and `docs/installation.md`. Zig 0.17.1 is a bug fix release for the 0.17 series ([announcement](https://ziglang.org/news/0.17.1-released/)), so no source change was needed, and the binary, the output, the JSON, and the exit statuses stay the same; a source build on 0.17.0 now fails the version check instead of the build.
 
 ## [0.4.3] - 2026-11-03
