@@ -3,30 +3,30 @@ SQLite amalgamation vendored for Qenome
 
 Product        : SQLite amalgamation (C source: sqlite3.c + sqlite3.h) and the
                  sqlite3expert extension (ext/expert: sqlite3expert.c + .h)
-Version        : 3.53.4
-Version number : 3053004 (SQLITE_VERSION_NUMBER)
-Source ID      : 2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc
-Release date   : 2026-07-24
+Version        : 3.54.1
+Version number : 3054001 (SQLITE_VERSION_NUMBER)
+Source ID      : 2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76
+Release date   : 2026-10-16
 Vendored files : sqlite3.c, sqlite3.h, sqlite3expert.c, sqlite3expert.h. The
                  zip also contains shell.c and sqlite3ext.h; the shell and the
                  extension header are not vendored.
-Fetched (UTC)  : 2026-10-26T05:36:31Z
-Fetched from   : https://sqlite.org/2026/sqlite-amalgamation-3530400.zip
-Zip size       : 2,946,650 bytes
+Fetched (UTC)  : 2026-11-28T09:18:26Z
+Fetched from   : https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
+Zip size       : 2,990,966 bytes
 Fetch method   : `curl` from this repository's agent session (D-102 = option 1:
                  only the official sqlite.org distribution)
 
 Verification
 ------------
-Official published SHA3-256 for sqlite3.c of version 3.53.4 (release log):
-  https://sqlite.org/releaselog/3_53_4.html
-  SHA3-256 for sqlite3.c: 67f423e9ebbbdc473cbc4772c872ee6b89f31fde4ed0279a5c25d5f65c043a16
+Official published SHA3-256 for sqlite3.c of version 3.54.1 (release log):
+  https://sqlite.org/releaselog/3_54_1.html
+  SHA3-256 for sqlite3.c: e2b869d3003b33c942b7dd7063604fbc53553e1b66609570df39b9b7b558ee81
 
 Measured SHA3-256 of the published files, before the row-count patch
 (python3 hashlib.sha3_256 and `openssl dgst -sha3-256` agree):
-  sqlite3.c : 67f423e9ebbbdc473cbc4772c872ee6b89f31fde4ed0279a5c25d5f65c043a16  (matches the official value above)
-  sqlite3.h : 89d0de498b1012938bb78dc18b68fea52e26f7f7b6db6347d126a2e58b86a05c
-  zip       : 628a44cfe82c66aed1ccbbe85a562d2e33ebe64b3288981ed76285612227934e
+  sqlite3.c : e2b869d3003b33c942b7dd7063604fbc53553e1b66609570df39b9b7b558ee81  (matches the official value above)
+  sqlite3.h : 15ef3f5dbc4a7a980f828fa0d1e473cee5a124e7bb77e9bc70fc0bfa3f9a2af8
+  zip       : 92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
 The vendored sqlite3.c / sqlite3.h are these files with the patch below applied,
 so they no longer match these values; their SHA-256 is recorded under "Patched
 file hashes" below.
@@ -35,17 +35,17 @@ Where the official value comes from:
 - sqlite.org publishes SHA3-256 hashes for the *current* release on
   https://sqlite.org/download.html. For releases that are no longer current it
   publishes the hash of the amalgamated sqlite3.c in the release log instead.
-  The zip-level hash of 3.53.4 is not published by sqlite.org.
+  The zip-level hash of 3.54.1 is not published by sqlite.org.
 - The SQLITE_SOURCE_ID in the vendored sqlite3.c / sqlite3.h matches the value
   in the same release log entry and the check-in shown on
-  https://sqlite.org/chronology.html (bf7c7f30, 2026-07-24).
+  https://sqlite.org/chronology.html (555e07ef, 2026-10-16).
 
 How to re-verify
 ----------------
-  curl -O https://sqlite.org/2026/sqlite-amalgamation-3530400.zip
-  openssl dgst -sha3-256 sqlite-amalgamation-3530400.zip
-  unzip -j sqlite-amalgamation-3530400.zip \
-      sqlite-amalgamation-3530400/sqlite3.c sqlite-amalgamation-3530400/sqlite3.h -d /tmp/sqlite-check
+  curl -O https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
+  openssl dgst -sha3-256 sqlite-amalgamation-3540100.zip
+  unzip -j sqlite-amalgamation-3540100.zip \
+      sqlite-amalgamation-3540100/sqlite3.c sqlite-amalgamation-3540100/sqlite3.h -d /tmp/sqlite-check
   openssl dgst -sha3-256 /tmp/sqlite-check/sqlite3.c   # compare with the official value above
   openssl dgst -sha3-256 /tmp/sqlite-check/sqlite3.h
   python3 scripts/apply_sqlite_row_counts_patch.py \
@@ -69,31 +69,31 @@ Qenome --suggest runs SQLite's one-index advisor. These two files are part of
 the SQLite source tree (ext/expert/) at the same check-in as the amalgamation
 above; they are not part of the amalgamation zip and are stored unmodified.
 
-Fetched (UTC)  : 2026-10-27T17:02:11Z
-Fetched from   : https://sqlite.org/src/raw?ci=bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc&filename=ext/expert/sqlite3expert.c
+Fetched (UTC)  : 2026-11-28T09:18:26Z
+Fetched from   : https://sqlite.org/src/raw?ci=555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76&filename=ext/expert/sqlite3expert.c
                  and the same URL with filename=ext/expert/sqlite3expert.h
-Check-in       : bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc
-                 (2026-07-24, the SQLITE_SOURCE_ID pinned above)
-Fossil manifest: https://sqlite.org/src/raw/bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc
+Check-in       : 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76
+                 (2026-10-16, the SQLITE_SOURCE_ID pinned above)
+Fossil manifest: https://sqlite.org/src/raw/555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76
                  has the F cards
-                   F ext/expert/sqlite3expert.c 546010043fbec93544f762de5161b3d553165859e6bd853c4b85c05f93484260
+                   F ext/expert/sqlite3expert.c d9708dcb888a652045cfef7ee949fd8fea6623a3c07590c1a208e82cf9851511
                    F ext/expert/sqlite3expert.h ca81efc2679a92373a13a3e76a6138d0310e32be53d6c3bfaedabd158ea8969b
-Artifact ID    : sqlite3expert.c 546010043fbec93544f762de5161b3d553165859e6bd853c4b85c05f93484260
+Artifact ID    : sqlite3expert.c d9708dcb888a652045cfef7ee949fd8fea6623a3c07590c1a208e82cf9851511
                  sqlite3expert.h ca81efc2679a92373a13a3e76a6138d0310e32be53d6c3bfaedabd158ea8969b
                  (the F-card value; in this repository it equals the SHA3-256
                  of the file bytes, and /src/raw/<artifact-id> prints them)
-SHA3-256       : sqlite3expert.c 546010043fbec93544f762de5161b3d553165859e6bd853c4b85c05f93484260
+SHA3-256       : sqlite3expert.c d9708dcb888a652045cfef7ee949fd8fea6623a3c07590c1a208e82cf9851511
                  sqlite3expert.h ca81efc2679a92373a13a3e76a6138d0310e32be53d6c3bfaedabd158ea8969b
-SHA-256        : sqlite3expert.c e4a43ce024798071e9b436918e9ab12c30e0fe4a691a7967ae0a78d1267b976f
+SHA-256        : sqlite3expert.c 47f54b0e6c7e1c92d18f3448fc2c311faa226748cd3968a270f2973616e11ba6
                  sqlite3expert.h 9b8aa403e9c6e77ab2049434b02a5901ee687fb78b247aa6557500455294bc77
-Size (bytes)   : 63,761 / 7,138
+Size (bytes)   : 63,843 / 7,138
 License        : public domain ("SQLite Blessing"):
                  https://sqlite.org/copyright.html
 
 How to re-verify
 ----------------
-  curl -o /tmp/sqlite3expert.c 'https://sqlite.org/src/raw?ci=bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc&filename=ext/expert/sqlite3expert.c'
-  curl -o /tmp/sqlite3expert.h 'https://sqlite.org/src/raw?ci=bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc&filename=ext/expert/sqlite3expert.h'
+  curl -o /tmp/sqlite3expert.c 'https://sqlite.org/src/raw?ci=555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76&filename=ext/expert/sqlite3expert.c'
+  curl -o /tmp/sqlite3expert.h 'https://sqlite.org/src/raw?ci=555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76&filename=ext/expert/sqlite3expert.h'
   openssl dgst -sha3-256 /tmp/sqlite3expert.c /tmp/sqlite3expert.h
   shasum -a 256 /tmp/sqlite3expert.c /tmp/sqlite3expert.h
   # or: curl https://sqlite.org/src/raw/<artifact-id> and compare the bytes
@@ -136,16 +136,17 @@ another way to touch a file needs a review here.
 Row-count patch
 ---------------
 Qenome reports how many rows each copy read and wrote. Those counters are not
-part of SQLite 3.53.4, so the amalgamation is built with Cloudflare's patch from
+part of SQLite 3.54.1, so the amalgamation is built with Cloudflare's patch from
 workerd, which is the same counter a local D1 database reports.
 
 Patch file     : patches/0001-row-counts-plain.patch (stored unmodified)
 Upstream       : https://github.com/cloudflare/workerd
 Upstream path  : patches/sqlite/0001-row-counts-plain.patch
-Upstream commit: ddfde6c8f3d611e31cdca8c17ca8e31eafda077b (2026-08-21)
-Fetched (UTC)  : 2026-10-26T15:18:00Z
-Fetched from   : https://raw.githubusercontent.com/cloudflare/workerd/ddfde6c8f3d611e31cdca8c17ca8e31eafda077b/patches/sqlite/0001-row-counts-plain.patch
-SHA-256        : ffafcb374b0f433964fec75d79cb5e690aa3fbe8c0df3d0a9413001deda3951c
+Upstream commit: 9eeb52b0c7f86c7020508db45072ad6e8dd7320d (2026-11-27, tag
+                 v1.20261127.1, the workerd that wrangler 4.169.0 installs)
+Fetched (UTC)  : 2026-11-28T09:18:26Z
+Fetched from   : https://raw.githubusercontent.com/cloudflare/workerd/9eeb52b0c7f86c7020508db45072ad6e8dd7320d/patches/sqlite/0001-row-counts-plain.patch
+SHA-256        : a63aefc3846e231d6d0ca5bc7af0a9cf6f2d43a9489a14466b2032dcada1fe3b
 License        : Apache-2.0 (workerd); the counters are the libSQL extension,
                  MIT (Copyright 2023 the sqld authors). See NOTICE at the
                  repository root.
@@ -164,14 +165,14 @@ The storage is the new `u32 aLibsqlCounter[3]` field in Vdbe.
 
 Applied hunks and the one amalgamation difference
 -------------------------------------------------
-The patch is written against the plain source, so its six file sections carry
+The patch is written against the plain source, so its five file sections carry
 `sqlite-src-pristine/src/<file>` paths. Four of them concern the vendored files;
 the fifth, `src/shell.c.in`, is dropped because the shell is not vendored:
 
   src/vdbe.c        -> sqlite3.c  12 hunks added a counter step
   src/vdbeInt.h     -> sqlite3.c   1 hunk adds the array field
   src/vdbeapi.c     -> sqlite3.c   2 hunks (bounds check, read/write branch)
-  src/sqlite.h.in   -> sqlite3.c and sqlite3.h  (2 hunks add the constants)
+  src/sqlite.h.in   -> sqlite3.c and sqlite3.h  (1 hunk adds the constants)
   src/shell.c.in    -> not vendored
 
 With zero fuzz, 14 of the 15 applied hunks match the amalgamation exactly. The
@@ -193,9 +194,9 @@ of the patch is skipped, and the changed lines are exactly the patch's.
 
 How to re-apply
 ---------------
-  curl -O https://sqlite.org/2026/sqlite-amalgamation-3530400.zip
-  unzip -j sqlite-amalgamation-3530400.zip \
-      sqlite-amalgamation-3530400/sqlite3.c sqlite-amalgamation-3530400/sqlite3.h -d /tmp/sqlite-pristine
+  curl -O https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
+  unzip -j sqlite-amalgamation-3540100.zip \
+      sqlite-amalgamation-3540100/sqlite3.c sqlite-amalgamation-3540100/sqlite3.h -d /tmp/sqlite-pristine
   python3 scripts/apply_sqlite_row_counts_patch.py \
       --source /tmp/sqlite-pristine --output vendor/sqlite3
 
@@ -206,8 +207,8 @@ updating the vendored SQLite.
 
 Patched file hashes (SHA-256, after the patch)
 ---------------------------------------------
-  sqlite3.c : ce050329ef7d8337ca050787a4c154d07561206967e54e4c01cbc3804cab56ef
-  sqlite3.h : 1cef3e2dc82f1b5b603bcd6f8fe2434d421369b8c98ef9549a182294270eea6d
+  sqlite3.c : 094d0499fbcd996d5c538eec94ae2782c21136a0f6eb0057d52bb62faf699317
+  sqlite3.h : f6f8af1e7b4a28de4d90b0ca276be1bf6559f33547c04ecd14b5ed1ed6a5c2dc
 
 Calling sqlite3_stmt_status
 ---------------------------
@@ -233,7 +234,7 @@ Compile flags (kept in sync with build.zig)
                                 trapping. Zig compiles C with overflow
                                 checks, but SQLite's code assumes wrapping
                                 (for example the aggregate step counter at
-                                sqlite3.c:104523, which backs the deprecated
+                                sqlite3.c:104397, which backs the deprecated
                                 sqlite3_aggregate_count()). Without this
                                 flag an aggregate stepped more than 2^31
                                 times aborts the process (SIGABRT, exit 134)

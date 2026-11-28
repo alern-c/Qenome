@@ -6,13 +6,13 @@ full text. This file records the other components shipped in this repository
 and the notices they keep. It does not change their licenses.
 
 
-SQLite 3.53.4 (vendor/sqlite3/sqlite3.c, sqlite3.h, sqlite3expert.c, sqlite3expert.h)
+SQLite 3.54.1 (vendor/sqlite3/sqlite3.c, sqlite3.h, sqlite3expert.c, sqlite3expert.h)
 ----------------------------------------------------------------------------------
 Public domain. The author disclaims copyright to this source code:
   https://sqlite.org/copyright.html
-Amalgamation: https://sqlite.org/2026/sqlite-amalgamation-3530400.zip
-Expert (ext/expert, same check-in bf7c7f30):
-  https://sqlite.org/src/raw?ci=bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc&filename=ext/expert/sqlite3expert.c
+Amalgamation: https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
+Expert (ext/expert, same check-in 555e07ef):
+  https://sqlite.org/src/raw?ci=555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76&filename=ext/expert/sqlite3expert.c
   (sqlite3expert.h uses the same URL with that file name)
 The amalgamation, the expert source, and the row-count patch below are vendored;
 the SQLite shell and the extension header from the zip are not.
@@ -24,16 +24,16 @@ Row-count patch (vendor/sqlite3/patches/0001-row-counts-plain.patch)
 --------------------------------------------------------------------
 Distributed by : workerd, https://github.com/cloudflare/workerd
 Path           : patches/sqlite/0001-row-counts-plain.patch
-Commit         : ddfde6c8f3d611e31cdca8c17ca8e31eafda077b (2026-08-21)
-Fetched from   : https://raw.githubusercontent.com/cloudflare/workerd/ddfde6c8f3d611e31cdca8c17ca8e31eafda077b/patches/sqlite/0001-row-counts-plain.patch
-SHA-256        : ffafcb374b0f433964fec75d79cb5e690aa3fbe8c0df3d0a9413001deda3951c
+Commit         : 9eeb52b0c7f86c7020508db45072ad6e8dd7320d (2026-11-27)
+Fetched from   : https://raw.githubusercontent.com/cloudflare/workerd/9eeb52b0c7f86c7020508db45072ad6e8dd7320d/patches/sqlite/0001-row-counts-plain.patch
+SHA-256        : a63aefc3846e231d6d0ca5bc7af0a9cf6f2d43a9489a14466b2032dcada1fe3b
 License        : Apache License, Version 2.0
-                 https://github.com/cloudflare/workerd/blob/ddfde6c8f3d611e31cdca8c17ca8e31eafda077b/LICENSE
+                 https://github.com/cloudflare/workerd/blob/9eeb52b0c7f86c7020508db45072ad6e8dd7320d/LICENSE
 Copyright      : the patch file carries no separate copyright line, so no
                  holder is asserted here beyond the license above.
 
 The file is stored unmodified. scripts/apply_sqlite_row_counts_patch.py applies
-it to the SQLite 3.53.4 amalgamation, and the result is what Qenome compiles:
+it to the SQLite 3.54.1 amalgamation, and the result is what Qenome compiles:
 vendor/sqlite3/sqlite3.c and sqlite3.h. The script refuses a patch or an
 amalgamation whose hash differs from the recorded ones.
 

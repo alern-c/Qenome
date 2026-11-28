@@ -185,7 +185,7 @@ test "d1 with a wrangler.toml compares the local database (kv)" {
     try testing.expect(contains(result.stdout, "d1-database-id: " ++ d1_database_id ++ "\n"));
     try testing.expect(contains(result.stdout, "d1-local-database: "));
     try testing.expect(contains(result.stdout, d1_file_name));
-    try testing.expect(contains(result.stdout, "d1-sqlite-version: 3.53.4\n"));
+    try testing.expect(contains(result.stdout, "d1-sqlite-version: 3.54.1\n"));
     try testing.expect(contains(result.stdout, "SQLite " ++ sqlite.pinned_version));
     try testing.expect(contains(result.stdout, "plans and times can differ"));
     try testing.expect(contains(result.stdout, "d1-caution: "));
@@ -208,7 +208,7 @@ test "d1 with a wrangler.jsonc shows the same notes in human and json" {
     try testing.expect(contains(human.stdout, "local file"));
     try testing.expect(contains(human.stdout, sqlite.pinned_version));
     try testing.expect(contains(human.stdout, "in D1"));
-    try testing.expect(contains(human.stdout, "3.53.4"));
+    try testing.expect(contains(human.stdout, "3.54.1"));
     try testing.expect(contains(human.stdout, "production D1"));
 
     var json_buffer: [65536]u8 = undefined;
@@ -225,7 +225,7 @@ test "d1 with a wrangler.jsonc shows the same notes in human and json" {
     const d1 = try jsonGet(root, "d1");
     try testing.expectEqualStrings("DB", try jsonText(d1, "binding"));
     try testing.expectEqualStrings(d1_database_id, try jsonText(d1, "database_id"));
-    try testing.expectEqualStrings("3.53.4", try jsonText(d1, "sqlite_version"));
+    try testing.expectEqualStrings("3.54.1", try jsonText(d1, "sqlite_version"));
     try testing.expect(contains(try jsonText(d1, "sqlite_version_note"), sqlite.pinned_version));
     try testing.expect(contains(try jsonText(d1, "caution"), "production D1"));
     try testing.expectEqualStrings(fixture.local_path, try jsonText(d1, "local_database"));

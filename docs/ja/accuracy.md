@@ -8,7 +8,7 @@ Qenome はローカルのデータベースのサンドボックスのコピー�
 
 ## 行数の数え方
 
-Qenome は同梱の SQLite（このツリーでは 3.53.4）を、Cloudflare の `workerd` の行数カウントのパッチ付きでビルドします。[NOTICE](../../NOTICE) がパッチを、[vendor/sqlite3/PROVENANCE.txt](../../vendor/sqlite3/PROVENANCE.txt) がハッシュと当て直し方を記録しています。パッチはプリペアドステートメントのカウンタを2つ、`LIBSQL_STMTSTATUS_ROWS_READ`（1025）と `LIBSQL_STMTSTATUS_ROWS_WRITTEN`（1026）を追加し、Qenome はそれを `rows_read` と `rows_written` として報告します。ローカル D1 も同じパッチで動くため、レポートはローカル D1 と同じ数え方（workerd のパッチ）になります。
+Qenome は同梱の SQLite（このツリーでは 3.54.1）を、Cloudflare の `workerd` の行数カウントのパッチ付きでビルドします。[NOTICE](../../NOTICE) がパッチを、[vendor/sqlite3/PROVENANCE.txt](../../vendor/sqlite3/PROVENANCE.txt) がハッシュと当て直し方を記録しています。パッチはプリペアドステートメントのカウンタを2つ、`LIBSQL_STMTSTATUS_ROWS_READ`（1025）と `LIBSQL_STMTSTATUS_ROWS_WRITTEN`（1026）を追加し、Qenome はそれを `rows_read` と `rows_written` として報告します。ローカル D1 も同じパッチで動くため、レポートはローカル D1 と同じ数え方（workerd のパッチ）になります。
 
 ローカル D1 も、1つのステートメントについて同じ2つの値をすでに返します。`wrangler dev` では `run` と `all`（エイリアスとして文書化されています）と `batch` が、結果の `meta` に `rows_read` と `rows_written` を返します。`raw`、`first`、`exec` は返しません。自分でカウンタを読むには、ローカルの D1 データベースにバインディングした Worker を1回リクエストします：
 
@@ -147,7 +147,7 @@ Qenome は同梱の SQLite（このツリーでは 3.53.4）を、Cloudflare の
 
 - **データの大きさと分布。** ローカルのデータベースや `--seed-data` の行は本番のデータではありません。行数や重複・NULL の数が違えば、行数が変わり、計画も変わることがあります。
 - **統計。** プランナーは `sqlite_stat1` の `ANALYZE` データを使います。ローカルのコピーには統計がない（`no_analyze_stats`）か、別のデータの統計があるかもしれません。本番には別の統計があるか、まったくないかもしれません。Qenome は `--seed-data` に書いたテーブル以外では `ANALYZE` を実行しません。
-- **SQLite の版とビルド。** レポートは同梱の版を `environment.sqlite_version` に、`--d1` ではローカル D1 エンジンの版を `d1.sqlite_version` に記録します。このツリーではどちらも SQLite 3.53.4 です。同梱のビルドとローカル D1 のビルドはコンパイルオプションが違い、本番 D1 は独自のビルドで動きます。版やビルドが違えば、計画と時間が変わることがあります。
+- **SQLite の版とビルド。** レポートは同梱の版を `environment.sqlite_version` に、`--d1` ではローカル D1 エンジンの版を `d1.sqlite_version` に記録します。このツリーではどちらも SQLite 3.54.1 です。同梱のビルドとローカル D1 のビルドはコンパイルオプションが違い、本番 D1 は独自のビルドで動きます。版やビルドが違えば、計画と時間が変わることがあります。
 - **クエリプランナー。** 別のデータや統計では、SQLite が別のインデックス、別の結合順、フルスキャンを選ぶことがあります。ローカルの計画は本番を約束するものではありません。
 - **実際のトラフィック。** Qenome は渡したバインド値でクエリを実行します。本番では別の値で、それぞれの頻度で実行され、独自のキャッシュと同時書き込みがあります。`d1 insights` の `avgRowsRead` は、その期間に実行された値全体の平均で、1つの値の行数ではありません。
 - **書き込み。** 書き込みカウンタはセカンダリインデックスの削除を数えません（[行数の数え方](#行数の数え方)を参照）。そのため、古いインデックスのエントリを消す `DELETE` や `UPDATE` は、インデックス更新の全コストより少なく報告します。

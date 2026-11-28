@@ -1477,7 +1477,7 @@ test "the usage shows the D1 synopsis" {
     var writer = Io.Writer.fixed(&buffer);
     try usage(&writer);
     try testing.expect(std.mem.indexOf(u8, writer.buffered(), "--d1 <BINDING>") != null);
-    try testing.expect(std.mem.indexOf(u8, writer.buffered(), "3.53.4") != null);
+    try testing.expect(std.mem.indexOf(u8, writer.buffered(), "3.54.1") != null);
     try testing.expect(std.mem.indexOf(u8, writer.buffered(), "whatever the order") != null);
 }
 

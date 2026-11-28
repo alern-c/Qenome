@@ -122,7 +122,7 @@ A candidate qualifies for `recommended` when its status is `compared` and `misma
 `--suggest` asks SQLite's expert (sqlite3expert, built from the vendored SQLite source) for candidate indexes. It opens a second read-only connection to the baseline copy, sets the expert sampling to `0` so the user database is read for its schema only, and passes every checked SELECT to the expert. It then compares the proposed `CREATE INDEX` statements with the existing batch mechanism.
 
 - A suggestion passes the same one-`CREATE INDEX` check as a manifest candidate. A suggestion that fails the check is dropped, and the batch continues.
-- Before the expert runs, every `sqlite_schema` row is checked: it must be one statement and start with `CREATE TABLE`, `CREATE INDEX`, `CREATE UNIQUE INDEX`, `CREATE VIEW`, `CREATE TRIGGER`, or `CREATE VIRTUAL TABLE`. A row may not use the `expert` virtual table. A database that fails this check stops the run with exit `1`, empty stdout, and `suggest_schema_rejected`, even when the manifest has candidates.
+- Before the expert runs, every `sqlite_schema` row is checked: it must be one statement and start with `CREATE TABLE`, `CREATE INDEX`, `CREATE UNIQUE INDEX`, `CREATE VIEW`, `CREATE TRIGGER`, or `CREATE VIRTUAL TABLE`. A row may not use the `expert` virtual table. A database that fails this check stops the run with exit `1`, empty stdout, and `suggest_schema_rejected`, even when the manifest has candidates. SQLite refuses to copy a database whose schema entry it reads as malformed, such as a row that holds two statements; that run stops earlier with `snapshot_failed` (exit `1`, empty stdout).
 - While the expert runs, a temporary guard is installed on the connections it opens: `ATTACH` and `DETACH` are denied, only the `index_list` and `index_xinfo` PRAGMAs are allowed, and `SQLITE_LIMIT_ATTACHED` is `0`. After the expert object is created, the expert installs its own authorizer on its analysis copy (`dbv`); the attached-database limit stays in force there. The guard is removed after the expert is destroyed. If the guard cannot be installed, the run stops with `suggest_failed` and the expert is not called.
 - At most 20 suggestions are used, and at most 100 candidates in total with the manifest entries. Extra suggestions are dropped in report order, which is not a ranking. Candidates are labelled `suggested:1`, `suggested:2`, … in the order that remains.
 - Manifest candidates whose `index_sql` string starts with `suggested:` are rejected as an invalid manifest when `--suggest` is given, so the labels cannot collide.
@@ -378,7 +378,7 @@ Semantics and limits:
 | `timing.noise_band` | Emitted; method, pairs, threshold_ns |
 | `timing.confidence_interval` | Emitted as object or null; method, level, coverage, lower_ns, upper_ns |
 | `warnings` | Emitted. Each element is `{ "code", "message" }` |
-| `sqlite.bundled_version`, `sqlite.db_header_version` | Not emitted. Reserved. Until `sqlite` exists, the bundled version is `environment.sqlite_version`. With `--d1`, `d1.sqlite_version` is the local D1 engine version string (`3.53.4`) |
+| `sqlite.bundled_version`, `sqlite.db_header_version` | Not emitted. Reserved. Until `sqlite` exists, the bundled version is `environment.sqlite_version`. With `--d1`, `d1.sqlite_version` is the local D1 engine version Qenome expects (`3.54.1`) |
 
 A reader must not require a reserved field. If a reserved field appears, its outer name matches this file. The timing evidence keys below are now defined. Only the SQLite detail fields remain reserved.
 
@@ -544,7 +544,7 @@ The comparison object's `exit_code` is `0`, `3`, or `4`. The process can still e
 | `plan_unreadable` | 1 | Check the SELECT against this database |
 | `database_unreadable` | 1 | The file exists, is SQLite, and is not locked |
 | `snapshot_locked` | 1 | Close other connections and rerun |
-| `snapshot_failed` | 1 | Check space and permissions, then rerun |
+| `snapshot_failed` | 1 | Check space and permissions, then rerun. SQLite also reports a schema it reads as malformed here |
 | `workspace_failed` | 1 | The temporary directory must be writable |
 | `size_unreadable` | 1 | Rerun |
 | `index_timeout` | 124 | Raise `--timeout-ms` or simplify the index |

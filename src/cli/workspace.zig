@@ -2,6 +2,7 @@ const std = @import("std");
 const Io = std.Io;
 const builtin = @import("builtin");
 const db = @import("../db.zig");
+const result_rows = @import("../result.zig");
 const cli_comparison = @import("comparison.zig");
 const cli_control = @import("control.zig");
 const cli_query = @import("query.zig");
@@ -149,8 +150,16 @@ pub fn prepareCopies(
         var detail: db.SnapshotDetail = .{};
         source.copySnapshotTo(work.baseline_path, &detail) catch |err| {
             switch (err) {
-                error.SourceBusy => stderr.print("error: cannot copy '{s}': the database is locked by another connection: {s}\n", .{ database_path, detail.text() }) catch {},
-                error.SnapshotFailed => stderr.print("error: cannot copy '{s}' into the temporary directory: {s}\n", .{ database_path, detail.text() }) catch {},
+                error.SourceBusy => {
+                    stderr.print("error: cannot copy '{s}': the database is locked by another connection: ", .{database_path}) catch {};
+                    result_rows.writeEscapedText(stderr, detail.text()) catch {};
+                    stderr.writeByte('\n') catch {};
+                },
+                error.SnapshotFailed => {
+                    stderr.print("error: cannot copy '{s}' into the temporary directory: ", .{database_path}) catch {};
+                    result_rows.writeEscapedText(stderr, detail.text()) catch {};
+                    stderr.writeByte('\n') catch {};
+                },
             }
             return .rejected;
         };

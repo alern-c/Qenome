@@ -1,6 +1,6 @@
 batch: 1 query, 1 candidate
 database: testdata/generated/qenome-fixture.db
-sqlite: 3.53.4
+sqlite: 3.54.1
 work-dir-parent: <work-dir-parent>
 
 Summary

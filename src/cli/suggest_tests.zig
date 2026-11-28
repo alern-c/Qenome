@@ -204,19 +204,19 @@ fn expectNoFile(path: []const u8) !void {
     return error.ExpectedMissingFile;
 }
 
-fn expectSchemaRejected(fixture: *CliFixture, victim: ?[]const u8) !void {
+fn expectMalformedSchemaRejected(fixture: *CliFixture, victim: ?[]const u8) !void {
     var stdout_buffer: [4096]u8 = undefined;
     var stderr_buffer: [4096]u8 = undefined;
     const result = runSuggest(fixture, "json", &.{}, &stdout_buffer, &stderr_buffer);
     try testing.expectEqual(ExitCode.rejected, result.code);
     try testing.expectEqualStrings("", result.stdout);
-    try expectJsonFailure(result.stderr, "suggest_schema_rejected", 1);
-    try testing.expect(contains(result.stderr, "the schema entry is not allowed"));
+    try expectJsonFailure(result.stderr, "snapshot_failed", 1);
+    try testing.expect(contains(result.stderr, "malformed database schema"));
     if (victim) |path| try expectNoFile(path);
     try fixture.expectNoLeftovers();
 }
 
-test "--suggest rejects a schema that attaches another database" {
+test "--suggest refuses a malformed schema that attaches another database" {
     var fixture = try CliFixture.initWithSchema("SELECT * FROM t WHERE a = 1", "CREATE INDEX unused ON t(a)", "CREATE TABLE t(a); INSERT INTO t VALUES (1);");
     defer fixture.deinit();
     const victim = try victimPath(&fixture, "attached.db");
@@ -226,10 +226,10 @@ test "--suggest rejects a schema that attaches another database" {
     defer testing.allocator.free(payload);
     try rewriteSchemaRow(&fixture, payload);
 
-    try expectSchemaRejected(&fixture, victim);
+    try expectMalformedSchemaRejected(&fixture, victim);
 }
 
-test "--suggest rejects a schema that runs VACUUM INTO" {
+test "--suggest refuses a malformed schema that runs VACUUM INTO" {
     var fixture = try CliFixture.initWithSchema("SELECT * FROM t WHERE a = 1", "CREATE INDEX unused ON t(a)", "CREATE TABLE t(a); INSERT INTO t VALUES (1);");
     defer fixture.deinit();
     const victim = try victimPath(&fixture, "vacuum.db");
@@ -239,15 +239,15 @@ test "--suggest rejects a schema that runs VACUUM INTO" {
     defer testing.allocator.free(payload);
     try rewriteSchemaRow(&fixture, payload);
 
-    try expectSchemaRejected(&fixture, victim);
+    try expectMalformedSchemaRejected(&fixture, victim);
 }
 
-test "--suggest rejects a schema that sets a PRAGMA" {
+test "--suggest refuses a malformed schema that sets a PRAGMA" {
     var fixture = try CliFixture.initWithSchema("SELECT * FROM t WHERE a = 1", "CREATE INDEX unused ON t(a)", "CREATE TABLE t(a); INSERT INTO t VALUES (1);");
     defer fixture.deinit();
     try rewriteSchemaRow(&fixture, "PRAGMA temp_store_directory=''.'';");
 
-    try expectSchemaRejected(&fixture, null);
+    try expectMalformedSchemaRejected(&fixture, null);
 }
 
 test "--suggest accepts a normal schema with a trigger, a view and quoted names" {
@@ -327,18 +327,14 @@ test "--suggest escapes control characters in a human warning" {
 
 test "--suggest escapes control characters in a human schema error" {
     const table = "bad\x1bname";
-    const schema: [:0]const u8 = "CREATE TABLE \"bad\x1bname\"(a INTEGER);\nINSERT INTO \"bad\x1bname\" VALUES (1);";
-    var fixture = try CliFixture.initWithSchema(
-        "SELECT * FROM \"bad\x1bname\" WHERE a = 1",
-        "CREATE INDEX unused ON t(a)",
-        schema,
+    var fixture = try CliFixture.initWithSchema("SELECT * FROM t WHERE a = 1", "CREATE INDEX unused ON t(a)",
+        \\CREATE TABLE t(a INTEGER);
+        \\INSERT INTO t VALUES (1);
     );
     defer fixture.deinit();
-    const victim = try victimPath(&fixture, "victim.db");
-    defer testing.allocator.free(victim);
-    const update = try std.fmt.allocPrintSentinel(testing.allocator, "PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql = 'CREATE TABLE \"{0s}\"(a INTEGER); ATTACH DATABASE ''{1s}'' AS v;' WHERE name = '{0s}';", .{ table, victim }, 0);
-    defer testing.allocator.free(update);
-    const writer = try db.openTestWriter(fixture.db_path, update);
+    const insert = try std.fmt.allocPrintSentinel(testing.allocator, "PRAGMA writable_schema=ON; INSERT INTO sqlite_schema(type,name,tbl_name,rootpage,sql) VALUES('table','{0s}','{0s}',0,'CREATE VIRTUAL TABLE \"{0s}\" USING expert(x)');", .{table}, 0);
+    defer testing.allocator.free(insert);
+    const writer = try db.openTestWriter(fixture.db_path, insert);
     _ = sqlite.sqlite3_close(writer);
 
     var stdout_buffer: [4096]u8 = undefined;
@@ -347,8 +343,8 @@ test "--suggest escapes control characters in a human schema error" {
     try testing.expectEqual(ExitCode.rejected, result.code);
     try testing.expectEqualStrings("", result.stdout);
     try testing.expect(contains(result.stderr, "'bad\\x1bname'"));
+    try testing.expect(contains(result.stderr, "the schema entry is not allowed"));
     try testing.expect(!contains(result.stderr, "\x1b"));
-    try expectNoFile(victim);
     try fixture.expectNoLeftovers();
 }
 
