@@ -11,6 +11,13 @@ test {
     _ = @import("sql/lint.zig");
     _ = @import("sqlite.zig");
     _ = @import("db.zig");
+    _ = @import("db_select_tests.zig");
+    _ = @import("db_plan_tests.zig");
+    _ = @import("db_snapshot_tests.zig");
+    _ = @import("db_migration_tests.zig");
+    _ = @import("db_clue_tests.zig");
+    _ = @import("db_counter_tests.zig");
+    _ = @import("db_write_tests.zig");
     _ = @import("result.zig");
     _ = @import("cli.zig");
 }

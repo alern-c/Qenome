@@ -52,6 +52,14 @@ CANONICAL_FILES = {
         'const result = @import("result.zig");\n'
         'const sql_lexer = @import("sql/lexer.zig");\n'
     ),
+    "src/db_test_support.zig": 'const std = @import("std");\n',
+    "src/db_select_tests.zig": 'const std = @import("std");\n',
+    "src/db_plan_tests.zig": 'const std = @import("std");\n',
+    "src/db_snapshot_tests.zig": 'const std = @import("std");\n',
+    "src/db_migration_tests.zig": 'const std = @import("std");\n',
+    "src/db_clue_tests.zig": 'const std = @import("std");\n',
+    "src/db_counter_tests.zig": 'const std = @import("std");\n',
+    "src/db_write_tests.zig": 'const std = @import("std");\n',
     "src/result.zig": 'const std = @import("std");\nconst sqlite = @import("sqlite.zig");\n',
     "src/sqlite.zig": 'const std = @import("std");\n',
     "src/sql/lexer.zig": 'const std = @import("std");\n',
@@ -457,7 +465,7 @@ def expect_rejected(name, code, output, rule, mention=None):
 def main():
     code, output = case(None)
     expect_clean("the smallest approved tree passes", code, output)
-    expect("the whole tree is checked", "(69 files checked" in output, output.strip())
+    expect("the whole tree is checked", "(77 files checked" in output, output.strip())
 
     code, output = case(lambda root: os.remove(os.path.join(root, "src/cli/tests.zig")))
     expect_rejected("a missing test file fails", code, output, "missing-file", "src/cli/tests.zig")
