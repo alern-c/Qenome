@@ -3653,7 +3653,7 @@ test "the clues survive a re-prepare during step" {
 
 test "function lists match the vendored function list" {
     const deterministic_flag = 0x800;
-    const known_safe_scalars = [_][]const u8{ "sqlite_version", "sqlite_source_id", "sqlite_compileoption_used", "sqlite_compileoption_get" };
+    const known_safe_scalars = [_][]const u8{ "sqlite_version", "sqlite_source_id", "sqlite_compileoption_used", "sqlite_compileoption_get", "sqlite_log" };
     const known_safe_aggregates = [_][]const u8{
         "count", "min", "max", "rank", "dense_rank", "percent_rank", "cume_dist",
     };

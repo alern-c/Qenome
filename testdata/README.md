@@ -48,7 +48,7 @@ The expected values were derived on the following version. Use the same version 
 sqlite3 3.51.2 2026-01-09 17:27:48 b270f8339eb13b504d0b2ba154ebca966b7dde08e40c3ed7d559749818cbalt1 (64-bit)
 ```
 
-The plan text and the full-scan row counts were checked to be the same on 3.51.0 and 3.53.4. **When the version changes, derive the expected values again.**
+The plan text and the full-scan row counts were checked to be the same on 3.51.0, 3.53.4, and 3.54.1. **When the version changes, derive the expected values again.**
 
 ## Data conditions (the values `verify.sql` checks)
 

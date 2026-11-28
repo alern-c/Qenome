@@ -2,7 +2,7 @@ const std = @import("std");
 const Io = std.Io;
 const config = @import("../d1/config.zig");
 
-pub const local_engine_sqlite_version = "3.53.4";
+pub const local_engine_sqlite_version = "3.54.1";
 
 const namespace = "miniflare-D1DatabaseObject";
 

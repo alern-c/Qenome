@@ -6,10 +6,10 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATCH = os.path.join(ROOT, "vendor", "sqlite3", "patches", "0001-row-counts-plain.patch")
-PATCH_SHA256 = "ffafcb374b0f433964fec75d79cb5e690aa3fbe8c0df3d0a9413001deda3951c"
+PATCH_SHA256 = "a63aefc3846e231d6d0ca5bc7af0a9cf6f2d43a9489a14466b2032dcada1fe3b"
 PRISTINE_SHA3_256 = {
-    "sqlite3.c": "67f423e9ebbbdc473cbc4772c872ee6b89f31fde4ed0279a5c25d5f65c043a16",
-    "sqlite3.h": "89d0de498b1012938bb78dc18b68fea52e26f7f7b6db6347d126a2e58b86a05c",
+    "sqlite3.c": "e2b869d3003b33c942b7dd7063604fbc53553e1b66609570df39b9b7b558ee81",
+    "sqlite3.h": "15ef3f5dbc4a7a980f828fa0d1e473cee5a124e7bb77e9bc70fc0bfa3f9a2af8",
 }
 TARGETS = {
     "sqlite-src-pristine/src/vdbe.c": ("sqlite3.c",),
@@ -178,7 +178,7 @@ def build(source_dir, patch_path):
                 + pristine
                 + ", expected "
                 + PRISTINE_SHA3_256[name]
-                + " (SQLite 3.53.4 as published by sqlite.org; the patch is already applied,"
+                + " (SQLite 3.54.1 as published by sqlite.org; the patch is already applied,"
                 + " or the file is another release)"
             )
         lines = data.decode("utf-8", "surrogateescape").split("\n")
@@ -188,7 +188,7 @@ def build(source_dir, patch_path):
 
 def main(argv):
     parser = argparse.ArgumentParser(
-        description="Apply the workerd row-count patches to the SQLite 3.53.4 amalgamation."
+        description="Apply the workerd row-count patches to the SQLite 3.54.1 amalgamation."
     )
     parser.add_argument("--source", default=os.path.join(ROOT, "vendor", "sqlite3"))
     parser.add_argument("--output", default=None)

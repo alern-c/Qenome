@@ -175,7 +175,8 @@ pub const body =
     \\the file that wrangler dev and wrangler d1 execute --local create. It
     \\stops with status 4 when the config or the binding cannot be chosen, or
     \\when that file does not exist yet. The comparison uses the bundled
-    \\SQLite 3.53.4, the same version the local D1 engine runs, but the
+    \\SQLite 3.54.1, the version the local D1 engine runs in wrangler
+    \\4.169.0, but the
     \\two builds use different compile options, so plans and times can
     \\differ, and the times come from this local copy, not from
     \\production D1.
