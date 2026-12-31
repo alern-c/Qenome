@@ -67,8 +67,8 @@ impl<'a> Cancellation<'a> {
 }
 
 pub struct QuerySession {
-    database: Option<Db>,
     statement: Option<Statement>,
+    database: Option<Db>,
 }
 
 impl Default for QuerySession {
@@ -80,8 +80,8 @@ impl Default for QuerySession {
 impl QuerySession {
     pub const fn new() -> Self {
         Self {
-            database: None,
             statement: None,
+            database: None,
         }
     }
 
@@ -168,7 +168,7 @@ impl QuerySession {
                     );
                 }
             }
-            self.statement = Some(statement);
+            drop(statement);
             return Err(ExitCode::Rejected);
         }
         self.statement = Some(statement);
@@ -1238,8 +1238,23 @@ mod tests {
                 .unwrap()
                 .starts_with("error: --bind:")
         );
+        assert!(bind_session.statement.is_none());
         bind_session.close(Side::Baseline, &mut Vec::new(), &mut cleanup_failed);
         assert!(!cleanup_failed);
+
+        {
+            let mut dropped_session = QuerySession::new();
+            dropped_session
+                .open(
+                    &db_path,
+                    "SELECT count(*) FROM t",
+                    &[],
+                    Side::Baseline,
+                    "",
+                    &mut Vec::new(),
+                )
+                .unwrap();
+        }
 
         let mut timeout_err = Vec::new();
         let slow_sql = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 20000000) SELECT count(*) FROM c";
