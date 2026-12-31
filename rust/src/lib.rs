@@ -3,6 +3,7 @@ pub mod compare;
 pub mod contract;
 pub mod d1;
 pub mod engine;
+pub mod modes;
 pub mod report;
 pub mod seed;
 pub mod skill;

@@ -14,10 +14,16 @@ use crate::compare::warnings::PendingMigrations;
 use crate::contract::{CommandName, ExitCode};
 use crate::d1::{self, LOCAL_ENGINE_SQLITE_VERSION};
 use crate::engine::db::SnapshotError;
+use crate::engine::migration::{MigrationParseError, parse_migration};
 use crate::engine::result::write_escaped_text;
 use crate::engine::sandbox::{
     PrepareError, WorkDir, copy_baseline_to_variant, default_temp_parent, prepare_copies,
 };
+use crate::modes::audit::{self, AuditInputs};
+use crate::modes::batch::{self, BatchInputs, MigrationSpec};
+use crate::modes::manifest::{LoadOptions, load_manifest};
+use crate::modes::rank::{self, RankInputs};
+use crate::modes::record;
 use crate::report::human::write_human_summary;
 use crate::report::json::write_json_report;
 use crate::report::model::{D1, Header, Report, Seed, SeedTable};
@@ -25,9 +31,9 @@ use crate::seed::{self, SeedApplyError, SeedLoadError};
 use crate::sqlite::{libversion, sourceid};
 
 use self::args::{
-    Command, CompareArgs, DbTarget, Format, SuggestArgs, VERSION, detect_command,
-    file_error_message, io_error_message, looks_like_sql, parse_command, read_sql_file,
-    write_usage, write_version,
+    AuditArgs, Command, CompareArgs, DbTarget, Format, MigrationArgs, RankArgs, RecordArgs,
+    SuggestArgs, VERSION, detect_command, file_error_message, io_error_message, looks_like_sql,
+    parse_command, read_sql_file, write_usage, write_version,
 };
 use self::control::{
     cancel_flag, cancellation, clear_signals, final_exit_code, format_json_stderr,
@@ -159,10 +165,10 @@ fn run_captured(
         }
         Command::Compare(args) => run_compare(&args, context, stdout, stderr),
         Command::Suggest(args) => run_suggest(&args, context, stdout, stderr),
-        Command::Rank(_) | Command::Audit(_) | Command::Migration(_) | Command::Record(_) => {
-            stderr.push_str("error: this subcommand is wired in Phase 3\n");
-            ExitCode::Rejected
-        }
+        Command::Rank(args) => run_rank(&args, context, stdout, stderr),
+        Command::Audit(args) => run_audit(&args, context, stdout, stderr),
+        Command::Migration(args) => run_migration(&args, context, stdout, stderr),
+        Command::Record(args) => run_record(&args, stdout, stderr),
     }
 }
 
@@ -336,9 +342,8 @@ fn run_compare(
     stdout: &mut String,
     stderr: &mut String,
 ) -> ExitCode {
-    if args.manifest.is_some() {
-        stderr.push_str("error: compare --manifest is wired in Phase 3\n");
-        return ExitCode::Rejected;
+    if let Some(manifest_path) = args.manifest.as_deref() {
+        return run_manifest_compare(args, manifest_path, context, stdout, stderr);
     }
 
     let resolved = match resolve_db_target(&args.target, stderr) {
@@ -559,9 +564,8 @@ fn run_suggest(
     stdout: &mut String,
     stderr: &mut String,
 ) -> ExitCode {
-    if args.manifest.is_some() {
-        stderr.push_str("error: suggest --manifest is wired in Phase 3\n");
-        return ExitCode::Rejected;
+    if let Some(manifest_path) = args.manifest.as_deref() {
+        return run_manifest_suggest(args, manifest_path, context, stdout, stderr);
     }
 
     let resolved = match resolve_db_target(&args.target, stderr) {
@@ -628,6 +632,392 @@ fn run_suggest(
     }
 
     final_exit_code(code, cleanup_failed)
+}
+
+fn run_manifest_compare(
+    args: &CompareArgs,
+    manifest_path: &str,
+    context: Context<'_>,
+    stdout: &mut String,
+    stderr: &mut String,
+) -> ExitCode {
+    let loaded = match load_manifest(Path::new(manifest_path), LoadOptions::default()) {
+        Ok(loaded) => loaded,
+        Err(msg) => {
+            let _ = writeln!(stderr, "error: {msg}");
+            return ExitCode::Rejected;
+        }
+    };
+    let resolved = match resolve_db_target(&args.target, stderr) {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    let seed_spec = match load_seed_spec(args.seed_data.as_deref(), stderr) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let (work, parent_display) = match create_work_dir(context.temp_parent, stderr) {
+        Ok(pair) => pair,
+        Err(code) => return code,
+    };
+    let mut cleanup_failed = false;
+    let code = (|| {
+        if let Err(err) = prepare_copies(&resolved.database_path, &work, false) {
+            return report_prepare_error(
+                &resolved.database_display,
+                err,
+                stderr,
+                &mut cleanup_failed,
+            );
+        }
+        if let Err(code) = apply_seed_to_sandbox(&work, seed_spec.as_ref(), false, stderr) {
+            return code;
+        }
+        let inputs = BatchInputs {
+            command: CommandName::Compare,
+            database_path: &resolved.database_display,
+            manifest_path,
+            work_parent: &parent_display,
+            timeout_ms: args.timeout_ms,
+            format: args.format,
+            suggest: false,
+            migration: None,
+            max_write_increase: args.max_write_increase,
+            cli_allow_small_tables: &args.allow_small_tables,
+            seed_spec: seed_spec.as_ref(),
+            unapplied_migrations: resolved.unapplied_migrations.as_ref(),
+        };
+        batch::run(&inputs, &loaded, &work, stdout, stderr, &mut cleanup_failed)
+    })();
+    remove_work_dir(work, stderr, &mut cleanup_failed);
+    final_exit_code(code, cleanup_failed)
+}
+
+fn run_manifest_suggest(
+    args: &SuggestArgs,
+    manifest_path: &str,
+    context: Context<'_>,
+    stdout: &mut String,
+    stderr: &mut String,
+) -> ExitCode {
+    let loaded = match load_manifest(
+        Path::new(manifest_path),
+        LoadOptions {
+            suggest: true,
+            ..LoadOptions::default()
+        },
+    ) {
+        Ok(loaded) => loaded,
+        Err(msg) => {
+            let _ = writeln!(stderr, "error: {msg}");
+            return ExitCode::Rejected;
+        }
+    };
+    let resolved = match resolve_db_target(&args.target, stderr) {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    let seed_spec = match load_seed_spec(args.seed_data.as_deref(), stderr) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let (work, parent_display) = match create_work_dir(context.temp_parent, stderr) {
+        Ok(pair) => pair,
+        Err(code) => return code,
+    };
+    let mut cleanup_failed = false;
+    let code = (|| {
+        if let Err(err) = prepare_copies(&resolved.database_path, &work, false) {
+            return report_prepare_error(
+                &resolved.database_display,
+                err,
+                stderr,
+                &mut cleanup_failed,
+            );
+        }
+        if let Err(code) = apply_seed_to_sandbox(&work, seed_spec.as_ref(), false, stderr) {
+            return code;
+        }
+        let inputs = BatchInputs {
+            command: CommandName::Suggest,
+            database_path: &resolved.database_display,
+            manifest_path,
+            work_parent: &parent_display,
+            timeout_ms: args.timeout_ms,
+            format: args.format,
+            suggest: true,
+            migration: None,
+            max_write_increase: None,
+            cli_allow_small_tables: &args.allow_small_tables,
+            seed_spec: seed_spec.as_ref(),
+            unapplied_migrations: resolved.unapplied_migrations.as_ref(),
+        };
+        batch::run(&inputs, &loaded, &work, stdout, stderr, &mut cleanup_failed)
+    })();
+    remove_work_dir(work, stderr, &mut cleanup_failed);
+    final_exit_code(code, cleanup_failed)
+}
+
+fn run_rank(
+    args: &RankArgs,
+    context: Context<'_>,
+    stdout: &mut String,
+    stderr: &mut String,
+) -> ExitCode {
+    let loaded = match load_manifest(
+        Path::new(&args.manifest),
+        LoadOptions {
+            rank: true,
+            ..LoadOptions::default()
+        },
+    ) {
+        Ok(loaded) => loaded,
+        Err(msg) => {
+            let _ = writeln!(stderr, "error: {msg}");
+            return ExitCode::Rejected;
+        }
+    };
+    let resolved = match resolve_db_target(&args.target, stderr) {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    let seed_spec = match load_seed_spec(args.seed_data.as_deref(), stderr) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let (work, parent_display) = match create_work_dir(context.temp_parent, stderr) {
+        Ok(pair) => pair,
+        Err(code) => return code,
+    };
+    let mut cleanup_failed = false;
+    let code = (|| {
+        if let Err(err) = prepare_copies(&resolved.database_path, &work, false) {
+            return report_prepare_error(
+                &resolved.database_display,
+                err,
+                stderr,
+                &mut cleanup_failed,
+            );
+        }
+        if let Err(code) = apply_seed_to_sandbox(&work, seed_spec.as_ref(), false, stderr) {
+            return code;
+        }
+        let inputs = RankInputs {
+            database_path: &resolved.database_display,
+            baseline_path: work.baseline_path(),
+            unapplied_migrations: resolved.unapplied_migrations.as_ref(),
+            timeout_ms: args.timeout_ms,
+            format: args.format,
+            work_parent: &parent_display,
+            seed_path: args.seed_data.as_deref(),
+        };
+        rank::run(
+            &inputs,
+            &loaded.queries,
+            stdout,
+            stderr,
+            &mut cleanup_failed,
+        )
+    })();
+    remove_work_dir(work, stderr, &mut cleanup_failed);
+    final_exit_code(code, cleanup_failed)
+}
+
+fn run_audit(
+    args: &AuditArgs,
+    context: Context<'_>,
+    stdout: &mut String,
+    stderr: &mut String,
+) -> ExitCode {
+    let loaded = match load_manifest(
+        Path::new(&args.manifest),
+        LoadOptions {
+            audit: true,
+            ..LoadOptions::default()
+        },
+    ) {
+        Ok(loaded) => loaded,
+        Err(msg) => {
+            let _ = writeln!(stderr, "error: {msg}");
+            return ExitCode::Rejected;
+        }
+    };
+    let resolved = match resolve_db_target(&args.target, stderr) {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    let (work, parent_display) = match create_work_dir(context.temp_parent, stderr) {
+        Ok(pair) => pair,
+        Err(code) => return code,
+    };
+    let mut cleanup_failed = false;
+    let code = (|| {
+        if let Err(err) = prepare_copies(&resolved.database_path, &work, false) {
+            return report_prepare_error(
+                &resolved.database_display,
+                err,
+                stderr,
+                &mut cleanup_failed,
+            );
+        }
+        let inputs = AuditInputs {
+            database_path: &resolved.database_display,
+            baseline_path: work.baseline_path(),
+            unapplied_migrations: resolved.unapplied_migrations.as_ref(),
+            timeout_ms: args.timeout_ms,
+            format: args.format,
+            work_parent: &parent_display,
+        };
+        audit::run(
+            &inputs,
+            &loaded.queries,
+            stdout,
+            stderr,
+            &mut cleanup_failed,
+        )
+    })();
+    remove_work_dir(work, stderr, &mut cleanup_failed);
+    final_exit_code(code, cleanup_failed)
+}
+
+fn run_migration(
+    args: &MigrationArgs,
+    context: Context<'_>,
+    stdout: &mut String,
+    stderr: &mut String,
+) -> ExitCode {
+    let migration_sql = match read_sql_file(Path::new(&args.migration_sql)) {
+        Ok(sql) => sql,
+        Err(err) => {
+            let _ = writeln!(
+                stderr,
+                "error: cannot read migration file '{}': {}",
+                args.migration_sql,
+                file_error_message(&err)
+            );
+            return ExitCode::Rejected;
+        }
+    };
+    match parse_migration(&migration_sql) {
+        Ok(_) => {}
+        Err(MigrationParseError::Empty) => {
+            let _ = writeln!(
+                stderr,
+                "error: the migration '{}' holds no statement",
+                args.migration_sql
+            );
+            return ExitCode::Rejected;
+        }
+        Err(MigrationParseError::StatementNotAllowed { statement_index }) => {
+            let _ = writeln!(
+                stderr,
+                "error: migration '{}' statement {statement_index} is not allowed (only CREATE/DROP INDEX, CREATE TABLE, and ALTER TABLE are allowed)",
+                args.migration_sql
+            );
+            return ExitCode::Rejected;
+        }
+    }
+
+    let loaded = match load_manifest(
+        Path::new(&args.manifest),
+        LoadOptions {
+            migration: true,
+            ..LoadOptions::default()
+        },
+    ) {
+        Ok(loaded) => loaded,
+        Err(msg) => {
+            let _ = writeln!(stderr, "error: {msg}");
+            return ExitCode::Rejected;
+        }
+    };
+    let resolved = match resolve_db_target(&args.target, stderr) {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    let seed_spec = match load_seed_spec(args.seed_data.as_deref(), stderr) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let (work, parent_display) = match create_work_dir(context.temp_parent, stderr) {
+        Ok(pair) => pair,
+        Err(code) => return code,
+    };
+    let mut cleanup_failed = false;
+    let code = (|| {
+        if let Err(err) = prepare_copies(&resolved.database_path, &work, false) {
+            return report_prepare_error(
+                &resolved.database_display,
+                err,
+                stderr,
+                &mut cleanup_failed,
+            );
+        }
+        if let Err(code) = apply_seed_to_sandbox(&work, seed_spec.as_ref(), false, stderr) {
+            return code;
+        }
+        let inputs = BatchInputs {
+            command: CommandName::Migration,
+            database_path: &resolved.database_display,
+            manifest_path: &args.manifest,
+            work_parent: &parent_display,
+            timeout_ms: args.timeout_ms,
+            format: args.format,
+            suggest: false,
+            migration: Some(MigrationSpec {
+                path: &args.migration_sql,
+                sql: &migration_sql,
+            }),
+            max_write_increase: args.max_write_increase,
+            cli_allow_small_tables: &args.allow_small_tables,
+            seed_spec: seed_spec.as_ref(),
+            unapplied_migrations: resolved.unapplied_migrations.as_ref(),
+        };
+        batch::run(&inputs, &loaded, &work, stdout, stderr, &mut cleanup_failed)
+    })();
+    remove_work_dir(work, stderr, &mut cleanup_failed);
+    final_exit_code(code, cleanup_failed)
+}
+
+fn run_record(args: &RecordArgs, stdout: &mut String, stderr: &mut String) -> ExitCode {
+    record::run(
+        Path::new(&args.log_path),
+        Path::new(&args.out_dir),
+        args.format,
+        stdout,
+        stderr,
+    )
+}
+
+fn create_work_dir(
+    temp_parent: Option<&str>,
+    stderr: &mut String,
+) -> Result<(WorkDir, String), ExitCode> {
+    let parent_buf: PathBuf = match temp_parent {
+        Some(path) if !path.is_empty() => PathBuf::from(path),
+        _ => default_temp_parent(),
+    };
+    let parent_display = parent_buf.to_string_lossy().into_owned();
+    let work = WorkDir::create(&parent_buf).map_err(|err| {
+        let _ = writeln!(
+            stderr,
+            "error: cannot create a temporary directory under '{parent_display}': {}",
+            io_error_message(&err)
+        );
+        ExitCode::Rejected
+    })?;
+    Ok((work, parent_display))
+}
+
+fn remove_work_dir(work: WorkDir, stderr: &mut String, cleanup_failed: &mut bool) {
+    let work_path_display = work.path().display().to_string();
+    if let Err(err) = work.remove() {
+        *cleanup_failed = true;
+        let _ = writeln!(
+            stderr,
+            "error: the temporary directory '{work_path_display}' could not be removed: {err}"
+        );
+    }
 }
 
 pub(crate) fn report_prepare_error(
@@ -997,6 +1387,375 @@ mod tests {
         assert_eq!(no_index, ExitCode::Ok);
         let njson: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(njson["index_needed"], false);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase3_manifest_rank_audit_migration_record_and_skill_work_end_to_end() {
+        let _guard = test_lock();
+        let dir = unique_dir("phase3-e2e");
+        let db_path = dir.join("app.db");
+        let work_parent = dir.join("work");
+        std::fs::create_dir_all(&work_parent).unwrap();
+        create_test_database(
+            &db_path,
+            "CREATE TABLE events(id INTEGER PRIMARY KEY, user_id INTEGER, status TEXT, tag TEXT);\
+             CREATE INDEX idx_unused ON events(tag);\
+             CREATE INDEX idx_redundant ON events(user_id);\
+             CREATE INDEX idx_cover ON events(user_id, status);\
+             WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1200)\
+             INSERT INTO events SELECT x, x % 50, CASE WHEN x % 2 = 0 THEN 'open' ELSE 'closed' END, 't' FROM c;",
+        )
+        .unwrap();
+
+        let log_path = dir.join("record.log");
+        std::fs::write(
+            &log_path,
+            "QENOME_D1_RECORD {\"v\":1,\"op\":\"all\",\"sql\":\"SELECT id FROM events WHERE status = ?\",\"types\":[\"text\"],\"binds\":[\"open\"]}\n\
+             QENOME_D1_RECORD {\"v\":1,\"op\":\"all\",\"sql\":\"SELECT id FROM events WHERE status = ?\",\"types\":[\"text\"],\"binds\":[\"closed\"]}\n\
+             QENOME_D1_RECORD {\"v\":1,\"op\":\"run\",\"sql\":\"INSERT INTO events(user_id, status, tag) VALUES (1, 'open', 'x')\",\"types\":[],\"binds\":[]}\n",
+        )
+        .unwrap();
+        let recorded_dir = dir.join("recorded");
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        let rec_code = run(
+            &argv(&[
+                "qenome",
+                "record",
+                &log_path.to_string_lossy(),
+                "--out",
+                &recorded_dir.to_string_lossy(),
+                "--format",
+                "json",
+            ]),
+            Context::default(),
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(rec_code, ExitCode::Ok, "record stderr: {stderr}");
+        let rec_json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(rec_json["schema_version"], 3);
+        assert_eq!(rec_json["command"], "record");
+        assert_eq!(rec_json["distinct_queries"], 1);
+        assert_eq!(rec_json["skipped"]["writes"], 1);
+        assert!(rec_json.get("repeated_shapes").is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(&recorded_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            let file_mode = std::fs::metadata(recorded_dir.join("manifest.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+
+        let db_str = db_path.to_string_lossy().into_owned();
+        let work_str = work_parent.to_string_lossy().into_owned();
+        let recorded_manifest = recorded_dir
+            .join("manifest.json")
+            .to_string_lossy()
+            .into_owned();
+
+        stdout.clear();
+        stderr.clear();
+        let rank_code = run(
+            &argv(&[
+                "qenome",
+                "rank",
+                &db_str,
+                &recorded_manifest,
+                "--format",
+                "json",
+            ]),
+            Context {
+                temp_parent: Some(&work_str),
+                stdin: None,
+            },
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(rank_code, ExitCode::LikelyFullScan);
+        let rank_json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(rank_json["schema_version"], 3);
+        assert_eq!(rank_json["command"], "rank");
+        assert_eq!(rank_json["exit_code"], 7);
+        assert_eq!(rank_json["likely_full_scans"], 1);
+        assert!(
+            rank_json["next"]["command"]
+                .as_str()
+                .unwrap()
+                .starts_with("qenome suggest")
+        );
+
+        stdout.clear();
+        stderr.clear();
+        let audit_code = run(
+            &argv(&[
+                "qenome",
+                "audit",
+                &db_str,
+                &recorded_manifest,
+                "--format",
+                "json",
+            ]),
+            Context {
+                temp_parent: Some(&work_str),
+                stdin: None,
+            },
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(audit_code, ExitCode::Ok);
+        let audit_json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(audit_json["schema_version"], 3);
+        assert_eq!(audit_json["command"], "audit");
+        let idxs = audit_json["indexes"].as_array().unwrap();
+        assert!(
+            idxs.iter()
+                .any(|i| i["name"] == "idx_redundant" && i["redundant_by"] == "idx_cover")
+        );
+        assert!(
+            idxs.iter()
+                .any(|i| i["name"] == "idx_unused" && i["used"] == false)
+        );
+
+        std::fs::write(
+            dir.join("q_status.sql"),
+            "SELECT id FROM events WHERE status = 'open';\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("q_added.sql"),
+            "SELECT id, extra FROM events WHERE status = 'open';\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("w_upd.sql"),
+            "UPDATE events SET status = 'closed' WHERE id = 1;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("idx_status.sql"),
+            "CREATE INDEX idx_status ON events(status);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("manifest_cmp.json"),
+            r#"{"queries": [{"select": "q_status.sql"}], "candidates": [{"index_sql": "idx_status.sql"}], "writes": [{"write": "w_upd.sql"}]}"#,
+        )
+        .unwrap();
+
+        stdout.clear();
+        stderr.clear();
+        let cmp_code = run(
+            &argv(&[
+                "qenome",
+                "compare",
+                &db_str,
+                "--manifest",
+                &dir.join("manifest_cmp.json").to_string_lossy(),
+                "--format",
+                "json",
+            ]),
+            Context {
+                temp_parent: Some(&work_str),
+                stdin: None,
+            },
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(cmp_code, ExitCode::Ok, "compare manifest stderr: {stderr}");
+        let cmp_json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(cmp_json["schema_version"], 3);
+        assert_eq!(cmp_json["command"], "compare");
+        assert_eq!(cmp_json["recommended"], "idx_status.sql");
+        assert_eq!(cmp_json["writes_summary"]["count"], 1);
+        assert_eq!(
+            cmp_json["writes_summary"]["any_write_count_incomplete"],
+            true
+        );
+
+        std::fs::write(
+            dir.join("manifest_mig.json"),
+            r#"{"queries": [{"select": "q_status.sql"}, {"select": "q_added.sql"}], "writes": [{"write": "w_upd.sql"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("mig_good.sql"),
+            "DROP INDEX idx_unused; ALTER TABLE events ADD COLUMN extra TEXT;\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("mig_bad.sql"), "DROP TABLE events;\n").unwrap();
+
+        stdout.clear();
+        stderr.clear();
+        let bad_mig = run(
+            &argv(&[
+                "qenome",
+                "migration",
+                &db_str,
+                &dir.join("manifest_mig.json").to_string_lossy(),
+                &dir.join("mig_bad.sql").to_string_lossy(),
+                "--format",
+                "json",
+            ]),
+            Context {
+                temp_parent: Some(&work_str),
+                stdin: None,
+            },
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(bad_mig, ExitCode::Rejected);
+        assert!(stdout.is_empty());
+        assert_eq!(std::fs::read_dir(&work_parent).unwrap().count(), 0);
+
+        stdout.clear();
+        stderr.clear();
+        let good_mig = run(
+            &argv(&[
+                "qenome",
+                "migration",
+                &db_str,
+                &dir.join("manifest_mig.json").to_string_lossy(),
+                &dir.join("mig_good.sql").to_string_lossy(),
+                "--format",
+                "json",
+            ]),
+            Context {
+                temp_parent: Some(&work_str),
+                stdin: None,
+            },
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(good_mig, ExitCode::Ok, "migration stderr: {stderr}");
+        let mig_json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(mig_json["schema_version"], 3);
+        assert_eq!(mig_json["command"], "migration");
+        assert_eq!(mig_json["size_metric"], "bytes_in_use");
+        assert!(
+            mig_json["candidates"][0]["size_increase_bytes"]
+                .as_i64()
+                .unwrap()
+                < 0
+        );
+        let mig_results = mig_json["results"].as_array().unwrap();
+        assert!(mig_results.iter().any(|r| r["query"] == "q_added.sql"
+            && r["variant_only"] == true
+            && r["verdict"] == "not-judged"));
+
+        stdout.clear();
+        stderr.clear();
+        let skill_print = run(
+            &argv(&["qenome", "skill", "print"]),
+            Context::default(),
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(skill_print, ExitCode::Ok);
+        assert!(stdout.starts_with("---\nname: qenome\n"));
+
+        stdout.clear();
+        stderr.clear();
+        let suggest_manifest = run(
+            &argv(&[
+                "qenome",
+                "suggest",
+                &db_str,
+                "--manifest",
+                &recorded_manifest,
+                "--format",
+                "json",
+            ]),
+            Context {
+                temp_parent: Some(&work_str),
+                stdin: None,
+            },
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(
+            suggest_manifest,
+            ExitCode::Ok,
+            "suggest manifest stderr: {stderr}"
+        );
+        let sm_json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(sm_json["schema_version"], 3);
+        assert_eq!(sm_json["command"], "suggest");
+        assert_eq!(sm_json["recommended"], "suggested:1");
+
+        std::fs::write(
+            dir.join("q_indexed_by.sql"),
+            "SELECT id FROM events INDEXED BY idx_redundant WHERE user_id = 1;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("manifest_ib.json"),
+            r#"{"queries": [{"select": "q_indexed_by.sql"}]}"#,
+        )
+        .unwrap();
+        stdout.clear();
+        stderr.clear();
+        let ib_audit = run(
+            &argv(&[
+                "qenome",
+                "audit",
+                &db_str,
+                &dir.join("manifest_ib.json").to_string_lossy(),
+                "--format",
+                "json",
+            ]),
+            Context {
+                temp_parent: Some(&work_str),
+                stdin: None,
+            },
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(ib_audit, ExitCode::Ok);
+        let ib_json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(ib_json["redundancy_judged"], false);
+
+        std::fs::write(
+            dir.join("manifest_allow.json"),
+            r#"{"queries": [{"select": "q_status.sql"}], "candidates": [{"index_sql": "idx_status.sql"}], "writes": [{"write": "w_upd.sql"}], "allow_small_tables": [{"table": "events", "reason": "small config table"}]}"#,
+        )
+        .unwrap();
+        stdout.clear();
+        stderr.clear();
+        let write_limit_fail = run(
+            &argv(&[
+                "qenome",
+                "compare",
+                &db_str,
+                "--manifest",
+                &dir.join("manifest_allow.json").to_string_lossy(),
+                "--max-write-increase",
+                "10%",
+                "--format",
+                "json",
+            ]),
+            Context {
+                temp_parent: Some(&work_str),
+                stdin: None,
+            },
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(write_limit_fail, ExitCode::Regression);
+        let wlf_json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(wlf_json["exit_code"], 6);
+        assert_eq!(wlf_json["writes_summary"]["exceeded_limit_count"], 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
