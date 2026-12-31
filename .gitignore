@@ -1,9 +1,5 @@
-.zig-cache/
-zig-cache/
-zig-out/
-.zig-cache-global/
 dist/
-rust/target/
+/target/
 
 *.o
 *.obj

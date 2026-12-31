@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::skill::diff;
 
-pub const CONTENT: &str = include_str!("../../../skills/qenome/SKILL.md");
+pub const CONTENT: &str = include_str!("../../skills/qenome/SKILL.md");
 pub const MAX_SKILL_BYTES: usize = 1024 * 1024;
 
 pub fn render_diff(path: &str, old: &str, new: &str) -> String {

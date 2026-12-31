@@ -27,7 +27,7 @@ fn main() {
     let manifest_dir = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set"),
     );
-    let sqlite_dir = manifest_dir.join("..").join("vendor").join("sqlite3");
+    let sqlite_dir = manifest_dir.join("vendor").join("sqlite3");
     let sources = [
         sqlite_dir.join("sqlite3.c"),
         sqlite_dir.join("sqlite3expert.c"),
