@@ -11,10 +11,10 @@ npx wrangler d1 execute DB --local --command "SELECT 1"
 From that project directory:
 
 ```sh
-npx qenome --d1 DB select.sql index.sql --runs 0 --format json
+npx qenome compare --d1 DB select.sql index.sql --runs 0 --format json
 ```
 
-`--runs 0` skips the timing and still returns the verdict. Exit status `0` means the result rows match. Read `verdict` in the JSON: `improved` means the variant read at least 1% fewer rows, `no-effect` means it did not (including a smaller reduction), and `needs-check` means it read or wrote more. The numbers use the same counting as local D1 (workerd patch). The numbers have not yet been checked against production D1.
+`--runs 0` skips the timing and still returns the verdict. Exit status `0` means the result rows match and the candidate did not regress. Read `verdict` in the JSON (`schema_version` 3): `improved` means the variant read at least 1% fewer rows, `no-effect` means the change was within ±1%, `regressed` (exit `6`) means it read at least 1% more rows or exceeded `--max-write-increase`, `mismatch` (exit `3`) means the results differed, and `not-judged` (exit `4`) means the results could not be compared or the table has fewer than 1,000 rows without `--allow-small-table` or `--seed-data`. The numbers use the same counting as local D1 (workerd patch) and have not been checked against production D1.
 
 `--config <PATH>` names a wrangler file outside the current directory. The lookup rules are in [D1 local databases](usage.md#d1-local-databases). The JSON fields are in [docs/json.md](json.md).
 

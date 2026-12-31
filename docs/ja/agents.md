@@ -1,6 +1,6 @@
 # AI エージェントと使う
 
-D1 のスキーマを変えるエージェントは、`CREATE INDEX` を残す前に Qenome を実行します。手順は [skills/qenome/SKILL.md](../../skills/qenome/SKILL.md) です。いつ実行するか、`--d1` と `--config` の渡し方、`schema_version` 2 の読み方、終了コードと warnings への対応が書いてあります。
+D1 のスキーマを変えるエージェントは、`CREATE INDEX` を残す前に Qenome を実行します。手順は [skills/qenome/SKILL.md](../../skills/qenome/SKILL.md) です。いつ実行するか、どのサブコマンド（`compare`・`suggest`・`rank`・`audit`・`migration`・`record`）を使うか、`--d1` と `--config` の渡し方、`schema_version` 3 の読み方、終了コードと warnings への対応が書いてあります。
 
 エージェントにはそのファイルを渡してください。機械が読む報告は `--format json` で、仕様は [docs/json.md](../json.md) です。
 

@@ -1,6 +1,6 @@
 # Use with AI agents
 
-An agent that changes a D1 schema should run Qenome before it keeps a `CREATE INDEX`. The instructions are [skills/qenome/SKILL.md](../skills/qenome/SKILL.md): when to run, how to pass `--d1` and `--config`, how to read `schema_version` 2, and what to do with exit codes and warnings.
+An agent that changes a D1 schema should run Qenome before it keeps a `CREATE INDEX`. The instructions are [skills/qenome/SKILL.md](../skills/qenome/SKILL.md): when to run, which subcommand to use (`compare`, `suggest`, `rank`, `audit`, `migration`, `record`), how to pass `--d1` and `--config`, how to read `schema_version` 3, and what to do with exit codes and warnings.
 
 Point the agent at that file. `--format json` is the machine-readable report, specified in [docs/json.md](json.md).
 

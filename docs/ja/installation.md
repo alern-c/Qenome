@@ -19,7 +19,7 @@ npx qenome --version
 
 Qenome をよく使うなら1回インストールし、D1 プロジェクトで一時的に調べるときは `npx qenome` を使います。バイナリが `PATH` に無いときは、下の例の `qenome` を `npx qenome` に置き換えてください。
 
-入るのは小さなランチャーと、そのマシン向けのバイナリ1つです（`@qenome-cli/linux-x64`、`@qenome-cli/linux-arm64`、`@qenome-cli/darwin-x64`、`@qenome-cli/darwin-arm64` のいずれか）。版は `build.zig.zon` の `.version` で、組み立てと公開の手順は [docs/npm.md](../npm.md) にあります。Windows は npm の対象外なので、下のビルド済みバイナリを使ってください。
+入るのは小さなランチャーと、そのマシン向けのバイナリ1つです（`@qenome-cli/linux-x64`、`@qenome-cli/linux-arm64`、`@qenome-cli/darwin-x64`、`@qenome-cli/darwin-arm64` のいずれか）。版は `Cargo.toml` の `version` で、組み立てと公開の手順は [docs/npm.md](../npm.md) にあります。Windows は npm の対象外なので、下のビルド済みバイナリを使ってください。
 
 ## ビルド済みバイナリ（GitHub Releases）
 
@@ -75,4 +75,4 @@ macOS で、公証されていないバイナリという理由で実行を拒�
 
 ## ソースからビルド
 
-ソースからビルドする手順は [CONTRIBUTING.md](../../CONTRIBUTING.md) の [Build from source](../../CONTRIBUTING.md#build-from-source) にあります。Zig 0.17.1 が必要で、SQLite は同梱しているためシステムの SQLite は不要です。
+ソースからビルドする手順は [CONTRIBUTING.md](../../CONTRIBUTING.md) の [Build from source](../../CONTRIBUTING.md#build-from-source) にあります。`rust-toolchain.toml` で固定された Rust ツールチェーン（現在は `1.100.0`）と C コンパイラが必要で、SQLite は同梱しているためシステムの SQLite は不要です。
