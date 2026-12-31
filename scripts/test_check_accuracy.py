@@ -1543,6 +1543,25 @@ def command_line_tests(checker) -> None:
         len(selected),
     )
     expect("filter_cases drops non-compare cases", len(selected) < len(cases), (len(selected), len(cases)))
+    missing_exclude = checker.main(["check_accuracy.py", "--exclude-case"])
+    expect("a missing --exclude-case value is refused", missing_exclude == 2, missing_exclude)
+    unknown_exclude = checker.main(["check_accuracy.py", "--exclude-case", "no-such-case"])
+    expect("an unknown --exclude-case is refused", unknown_exclude == 2, unknown_exclude)
+    pure_compare = checker.filter_cases(cases, None, "compare", ["scale-full-scan", "seed-data-stats"])
+    pure_names = {case.name for case in pure_compare}
+    expect(
+        "filter_cases excludes the requested cases",
+        len(pure_compare) == len(selected) - 2
+        and "scale-full-scan" not in pure_names
+        and "seed-data-stats" not in pure_names,
+        len(pure_compare),
+    )
+    try:
+        checker.filter_cases(cases, selected[0].name, "compare", [selected[0].name])
+    except checker.Unusable as empty_remaining:
+        expect("excluding every selected case is refused", "remaining" in str(empty_remaining), str(empty_remaining))
+    else:
+        expect("excluding every selected case is refused", False, "no error")
 
 
 def scale_expect_tests(checker) -> None:

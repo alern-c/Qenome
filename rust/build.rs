@@ -1,6 +1,29 @@
 use std::path::PathBuf;
+use std::process::Command;
+
+fn rustc_version() -> String {
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let Ok(output) = Command::new(rustc).arg("--version").output() else {
+        return "unknown".to_string();
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let trimmed = text.trim();
+    if let Some(rest) = trimmed.strip_prefix("rustc ")
+        && let Some(version) = rest.split_whitespace().next()
+    {
+        return version.to_string();
+    }
+    if trimmed.is_empty() {
+        "unknown".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
 
 fn main() {
+    println!("cargo:rustc-env=RUSTC_VERSION={}", rustc_version());
+    println!("cargo:rerun-if-env-changed=RUSTC");
+
     let manifest_dir = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set"),
     );
