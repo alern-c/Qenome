@@ -12,6 +12,7 @@ GOLDEN_DIR = os.path.join("testdata", "golden")
 FIXTURE = os.path.join("testdata", "generated", "qenome-fixture.db")
 
 VOLATILE = re.compile(r'(\\?")(qenome_version|build_mode|os|arch)(\\?": ?\\?")([^"\\]*)(\\?")')
+COMPILER_VERSION = re.compile(r'(\\?")(?:zig_version|rust_version)(\\?": ?\\?")([^"\\]*)(\\?")')
 PLACEHOLDERS = {
     "qenome_version": "<version>",
     "build_mode": "<build-mode>",
@@ -108,6 +109,10 @@ def normalize(text, work_parent):
     return DEBUG_NOTE.sub("", text)
 
 
+def normalize_compiler(text):
+    return COMPILER_VERSION.sub(r"\1compiler_version\2<compiler-version>\4", text)
+
+
 def diff_text(expected, actual, name):
     lines = difflib.unified_diff(
         expected.splitlines(keepends=True),
@@ -137,12 +142,33 @@ def write_golden(root, name, text):
         raise Unusable("cannot write " + path + ": " + str(error)) from None
 
 
-def binary_path(root):
+def binary_path(root, override=None):
+    if override is not None:
+        path = os.path.abspath(override)
+        if not os.path.isfile(path):
+            raise Unusable("there is no binary at " + path)
+        return path
     name = "qenome.exe" if os.name == "nt" else "qenome"
     path = os.path.join(root, "zig-out", "bin", name)
     if not os.path.isfile(path):
         raise Unusable("there is no built binary at " + path + "; run zig build first")
     return path
+
+
+def select_cases(names):
+    if not names:
+        return list(CASES)
+    by_name = {case.name: case for case in CASES}
+    selected = []
+    seen = set()
+    for name in names:
+        case = by_name.get(name)
+        if case is None:
+            raise Unusable("there is no golden case named " + name)
+        if name not in seen:
+            seen.add(name)
+            selected.append(case)
+    return selected
 
 
 def run_sqlite(root, name):
@@ -172,14 +198,14 @@ def build_fixture(root):
         run_sqlite(root, name)
 
 
-def run_case(root, case, work_parent):
+def run_case(root, case, work_parent, binary):
     env = dict(os.environ)
     env["TMPDIR"] = work_parent
     env["TMP"] = work_parent
     env["TEMP"] = work_parent
     try:
         done = subprocess.run(
-            [binary_path(root)] + case.argv(),
+            [binary] + case.argv(),
             cwd=root,
             capture_output=True,
             text=True,
@@ -196,13 +222,15 @@ def run_case(root, case, work_parent):
     return done
 
 
-def run(root, update):
+def run(root, update, binary=None, case_names=None):
+    cases = select_cases(case_names)
+    resolved_binary = binary_path(root, binary)
     build_fixture(root)
     work_parent = tempfile.mkdtemp(prefix="qenome-golden-")
     violations = []
     try:
-        for case in CASES:
-            done = run_case(root, case, work_parent)
+        for case in cases:
+            done = run_case(root, case, work_parent, resolved_binary)
             if done.returncode != case.exit_code:
                 violations.append(
                     case.name
@@ -223,10 +251,14 @@ def run(root, update):
                 print("golden: updated " + case.name, flush=True)
                 continue
             expected = read_golden(root, case.name)
-            if expected == actual:
+            expected_compared = normalize_compiler(expected)
+            actual_compared = normalize_compiler(actual)
+            if expected_compared == actual_compared:
                 print("golden: ok " + case.name, flush=True)
                 continue
-            violations.append(case.name + ": the output differs\n" + diff_text(expected, actual, case.name))
+            violations.append(
+                case.name + ": the output differs\n" + diff_text(expected_compared, actual_compared, case.name)
+            )
     finally:
         shutil.rmtree(work_parent, ignore_errors=True)
     return violations
@@ -235,16 +267,26 @@ def run(root, update):
 def main(argv):
     root = None
     update = False
+    binary = None
+    case_names = []
     rest = argv[1:]
     while rest:
         if rest[0] == "--root" and len(rest) > 1:
             root = rest[1]
             rest = rest[2:]
+        elif rest[0] == "--binary" and len(rest) > 1:
+            binary = rest[1]
+            rest = rest[2:]
+        elif rest[0] == "--case" and len(rest) > 1:
+            case_names.append(rest[1])
+            rest = rest[2:]
         elif rest[0] == "--update":
             update = True
             rest = rest[1:]
         else:
-            sys.stderr.write("usage: python3 scripts/check_golden.py [--root DIR] [--update]\n")
+            sys.stderr.write(
+                "usage: python3 scripts/check_golden.py [--root DIR] [--binary PATH] [--case NAME] [--update]\n"
+            )
             return 2
     if root is None:
         root = DEFAULT_ROOT
@@ -253,7 +295,8 @@ def main(argv):
         sys.stderr.write("golden: not a directory: " + root + "\n")
         return 2
     try:
-        violations = run(root, update)
+        selected = select_cases(case_names)
+        violations = run(root, update, binary=binary, case_names=case_names)
     except Unusable as error:
         sys.stderr.write("golden: " + str(error) + "\n")
         return 2
@@ -263,9 +306,9 @@ def main(argv):
         print("golden: " + str(len(violations)) + " violation(s), root=" + root)
         return 1
     if update:
-        print("golden: updated " + str(len(CASES)) + " file(s), root=" + root)
+        print("golden: updated " + str(len(selected)) + " file(s), root=" + root)
     else:
-        print("golden: ok (" + str(len(CASES)) + " cases, root=" + root + ")")
+        print("golden: ok (" + str(len(selected)) + " cases, root=" + root + ")")
     return 0
 
 

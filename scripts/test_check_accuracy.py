@@ -1532,6 +1532,17 @@ def command_line_tests(checker) -> None:
         expect("the corpus case has a schema: " + case.name, os.path.isfile(schema), case.path)
     absent = checker.main(["check_accuracy.py", "--case", "no-such-case"])
     expect("an unknown corpus case is refused", absent == 2, absent)
+    bad_mode = checker.main(["check_accuracy.py", "--mode", "invalid"])
+    expect("an unknown --mode is refused", bad_mode == 2, bad_mode)
+    missing_mode = checker.main(["check_accuracy.py", "--mode"])
+    expect("a missing --mode value is refused", missing_mode == 2, missing_mode)
+    selected = checker.filter_cases(cases, None, "compare")
+    expect(
+        "filter_cases keeps only compare cases",
+        bool(selected) and all(c.mode == "compare" for c in selected),
+        len(selected),
+    )
+    expect("filter_cases drops non-compare cases", len(selected) < len(cases), (len(selected), len(cases)))
 
 
 def scale_expect_tests(checker) -> None:

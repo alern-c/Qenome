@@ -65,6 +65,7 @@ COUNTER_KEYS = (
 )
 RESULT_VALUES = ("match", "mismatch", "incomparable")
 VERDICT_VALUES = ("improved", "no-effect", "needs-check", "regressed", "not-judged")
+MODES = ("compare", "write", "batch", "suggest")
 DIRECTIONS = ("decrease", "same", "increase")
 EFFECTS = ("faster", "slower", "no-difference", "insufficient-samples")
 GROWTH_CLASSES = ("constant", "sublinear", "linear", "superlinear", "mixed", "unknown")
@@ -1528,21 +1529,38 @@ def summarize(root, cases, repeat, failures, known_wrong, rows):
     return total
 
 
+def filter_cases(all_cases, name, mode):
+    cases = all_cases
+    if mode is not None:
+        if mode not in MODES:
+            raise Unusable("unknown --mode: " + mode + "; allowed: " + ", ".join(MODES))
+        cases = [case for case in cases if case.mode == mode]
+    if name is not None:
+        cases = [case for case in cases if case.name == name]
+        if not cases:
+            raise Unusable("there is no case named " + name)
+    elif not cases:
+        raise Unusable("there are no cases matching --mode " + str(mode))
+    return cases
+
+
 def usage():
     sys.stderr.write(
-        "usage: python3 scripts/check_accuracy.py [--root DIR] [--case NAME] [--repeat N] [--binary PATH]\n"
+        "usage: python3 scripts/check_accuracy.py"
+        " [--root DIR] [--case NAME] [--mode MODE] [--repeat N] [--binary PATH]\n"
     )
 
 
 def main(argv):
     root = None
     name = None
+    mode = None
     repeat_raw = str(DEFAULT_REPEAT)
     binary = None
     rest = argv[1:]
     while rest:
         head = rest[0]
-        if head in ("--root", "--case", "--repeat", "--binary"):
+        if head in ("--root", "--case", "--mode", "--repeat", "--binary"):
             if len(rest) < 2:
                 usage()
                 return 2
@@ -1552,6 +1570,8 @@ def main(argv):
                 root = value
             elif head == "--case":
                 name = value
+            elif head == "--mode":
+                mode = value
             elif head == "--repeat":
                 repeat_raw = value
             else:
@@ -1577,12 +1597,7 @@ def main(argv):
             raise Unusable(
                 "the corpus holds " + str(len(all_cases)) + " cases; at least " + str(MINIMUM_CASES) + " are expected"
             )
-        if name is not None:
-            cases = [case for case in all_cases if case.name == name]
-            if not cases:
-                raise Unusable("there is no case named " + name)
-        else:
-            cases = all_cases
+        cases = filter_cases(all_cases, name, mode)
         binary = binary_path(root, binary)
     except Unusable as error:
         sys.stderr.write("accuracy: " + str(error) + "\n")
