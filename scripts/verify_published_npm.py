@@ -108,6 +108,7 @@ def comparison_command(version, database, root):
         "npx",
         "--yes",
         "qenome@" + version,
+        "compare",
         database,
         os.path.join(cases, "improved.sql"),
         os.path.join(cases, "improved.index.sql"),
@@ -180,7 +181,7 @@ def main(argv):
     try:
         version = chosen
         if version is None:
-            version = stage_npm.read_version(os.path.join(root, "build.zig.zon"))
+            version = stage_npm.read_version(os.path.join(root, "Cargo.toml"))
         if stage_npm.SEMVER.match(version) is None or version == stage_npm.PLACEHOLDER_VERSION:
             raise ValueError("version is not a release version")
         print("verify_published_npm: waiting for " + version, flush=True)

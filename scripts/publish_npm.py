@@ -72,7 +72,7 @@ def main(argv):
     root = stage_npm.repo_root()
     dest = os.path.join(root, "dist", "npm")
     try:
-        version = stage_npm.read_version(os.path.join(root, "build.zig.zon"))
+        version = stage_npm.read_version(os.path.join(root, "Cargo.toml"))
     except ValueError as error:
         sys.stderr.write("publish_npm: " + str(error) + "\n")
         return 1

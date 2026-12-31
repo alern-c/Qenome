@@ -13,6 +13,7 @@ EXCLUDED_FILES = [
     "CHANGELOG.md",
     "CLAUDE.md",
     "CONTRIBUTING.md",
+    "Cargo.lock",
     "LICENSE",
     "NOTICE",
     "README.md",
@@ -45,7 +46,6 @@ EXCLUDED_FILES = [
     "docs/rules.md",
     "docs/usage.md",
     "docs/why-not.md",
-    "rust/Cargo.lock",
     "skills/qenome/SKILL.md",
     "testdata/README.md",
     "testdata/golden/batch.human.txt",
@@ -62,8 +62,6 @@ EXCLUDED_FILES = [
 ]
 
 KINDS_BY_SUFFIX = {
-    ".zig": "zig",
-    ".zon": "zig",
     ".py": "python",
     ".sh": "hash",
     ".sql": "sql",
@@ -93,41 +91,6 @@ class Comment:
         self.last_line = last_line
         self.last_column = last_column
         self.label = label
-
-
-def skip_quoted_char(line, start, quote):
-    index = start + 1
-    length = len(line)
-    while index < length:
-        char = line[index]
-        if char == "\\":
-            index += 2
-            continue
-        if char == quote:
-            return index + 1
-        index += 1
-    return length
-
-
-def scan_zig(text):
-    comments = []
-    for number, line in enumerate(text.split("\n"), 1):
-        if line.lstrip(" \t").startswith("\\\\"):
-            continue
-        index = 0
-        length = len(line)
-        while index < length:
-            char = line[index]
-            if char == '"' or char == "'":
-                index = skip_quoted_char(line, index, char)
-                continue
-            if char == "\\" and line[index + 1 : index + 2] == "\\":
-                break
-            if char == "/" and line[index + 1 : index + 2] == "/":
-                comments.append(Comment(number, index, number, length, "a Zig line comment"))
-                break
-            index += 1
-    return comments
 
 
 def scan_python(text):
@@ -461,8 +424,6 @@ def scan_rust(text):
 
 
 def iter_comments(kind, text):
-    if kind == "zig":
-        return scan_zig(text)
     if kind == "rust":
         return scan_rust(text)
     if kind == "python":

@@ -5,8 +5,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-ZON = os.path.join(ROOT, "build.zig.zon")
-MINIMUM_ZIG_VERSION = re.compile(r'minimum_zig_version\s*=\s*"([^"]*)"')
+TOOLCHAIN = os.path.join(ROOT, "rust-toolchain.toml")
+TOOLCHAIN_CHANNEL = re.compile(r'^\s*channel\s*=\s*"([^"]*)"', re.MULTILINE)
+RUSTC_VERSION = re.compile(r"^rustc\s+([^\s]+)")
 IN_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
 
 
@@ -19,19 +20,21 @@ def end_stage():
         print("::endgroup::", flush=True)
 
 
-def verify_zig_version():
+def verify_rust_version():
     try:
-        with open(ZON, encoding="utf-8") as handle:
+        with open(TOOLCHAIN, encoding="utf-8") as handle:
             text = handle.read()
     except (OSError, UnicodeDecodeError) as error:
-        sys.stderr.write("check_all: cannot read " + ZON + ": " + str(error) + "\n")
+        sys.stderr.write("check_all: cannot read " + TOOLCHAIN + ": " + str(error) + "\n")
         return 1
-    found = MINIMUM_ZIG_VERSION.search(text)
+    found = TOOLCHAIN_CHANNEL.search(text)
     expected = found.group(1) if found else ""
-    done = subprocess.run(["zig", "version"], cwd=ROOT, capture_output=True, text=True)
-    actual = done.stdout.strip()
-    print("build.zig.zon minimum_zig_version: " + (expected or "<not found>"), flush=True)
-    print("effective zig version: " + (actual or "<none>"), flush=True)
+    done = subprocess.run(["rustc", "--version"], cwd=ROOT, capture_output=True, text=True)
+    raw = done.stdout.strip()
+    matched = RUSTC_VERSION.match(raw)
+    actual = matched.group(1) if matched else ""
+    print("rust-toolchain.toml channel: " + (expected or "<not found>"), flush=True)
+    print("effective rustc version: " + (actual or raw or "<none>"), flush=True)
     if done.returncode != 0:
         sys.stderr.write(done.stderr)
         return done.returncode if done.returncode > 0 else 1
@@ -63,14 +66,15 @@ def run_stage(name, action):
 
 def main():
     stages = [
-        ("Verify the effective Zig version", verify_zig_version),
-        ("Check formatting", command(["zig", "fmt", "--check", "."])),
-        ("Build", command(["zig", "build", "--summary", "all"])),
+        ("Verify the effective Rust version", verify_rust_version),
+        ("Check formatting", command(["cargo", "fmt", "--check"])),
+        ("Lint with clippy", command(["cargo", "clippy", "--all-targets", "--", "-D", "warnings"])),
+        ("Build", command(["cargo", "build"])),
         (
             "Check the accuracy corpus",
             command([sys.executable, "scripts/check_accuracy.py", "--repeat", "3"]),
         ),
-        ("Test", command(["zig", "build", "test", "--summary", "all"])),
+        ("Test", command(["cargo", "test"])),
         ("Show the Python version", command([sys.executable, "--version"])),
         (
             "Check the Python code with ruff",

@@ -37,17 +37,17 @@ def snapshot(root):
             path = os.path.join(dirpath, name)
             with open(path, "rb") as handle:
                 found[path] = handle.read()
-    zon = os.path.join(root, "build.zig.zon")
-    with open(zon, "rb") as handle:
-        found[zon] = handle.read()
+    cargo = os.path.join(root, "Cargo.toml")
+    with open(cargo, "rb") as handle:
+        found[cargo] = handle.read()
     return found
 
 
 def test_version():
-    version = stage_npm.read_version(os.path.join(ROOT, "build.zig.zon"))
-    expect("zon version is semver", stage_npm.SEMVER.match(version) is not None, version)
+    version = stage_npm.read_version(os.path.join(ROOT, "Cargo.toml"))
+    expect("Cargo.toml version is semver", stage_npm.SEMVER.match(version) is not None, version)
     expect(
-        "zon version is not the placeholder",
+        "Cargo.toml version is not the placeholder",
         version != stage_npm.PLACEHOLDER_VERSION,
         version,
     )
@@ -82,7 +82,7 @@ def test_render(version):
     rendered = stage_npm.render_manifest(before, version)
     after = stage_npm.load_json(path)
     expect("render keeps the source placeholder", after == before, after.get("version"))
-    expect("render writes the zon version", rendered["version"] == version, rendered["version"])
+    expect("render writes the Cargo.toml version", rendered["version"] == version, rendered["version"])
     expect("render drops private", "private" not in rendered, rendered.get("private"))
     expect(
         "render keeps the keywords",
@@ -91,7 +91,7 @@ def test_render(version):
     )
     optional = rendered["optionalDependencies"]
     expect(
-        "render sets every optional dependency to the zon version",
+        "render sets every optional dependency to the Cargo.toml version",
         set(optional) == {platform["npm"] for platform in stage_npm.PLATFORMS} and set(optional.values()) == {version},
         optional,
     )
@@ -119,7 +119,7 @@ def test_stage(version):
                 handle.write(b"fake-" + platform["dir"].encode("ascii"))
             binaries[platform["dir"]] = binary
         staged_version = stage_npm.stage_distribution(ROOT, dest, binaries)
-        expect("stage reports the zon version", staged_version == version, staged_version)
+        expect("stage reports the Cargo.toml version", staged_version == version, staged_version)
         expect("stage does not rewrite the source tree", snapshot(ROOT) == before, "source changed")
         launcher = stage_npm.load_json(os.path.join(dest, "qenome", "package.json"))
         expect("staged launcher version", launcher["version"] == version, launcher["version"])
@@ -179,6 +179,35 @@ def test_stage(version):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def test_binaries_dir(version):
+    work = tempfile.mkdtemp(prefix="qenome-prebuilt-")
+    prebuilt = os.path.join(work, "prebuilt")
+    dest = os.path.join(work, "dist")
+    try:
+        for platform in stage_npm.PLATFORMS:
+            folder = os.path.join(prebuilt, platform["dir"])
+            os.makedirs(folder)
+            magic = b"\x7fELF" if platform["kind"] == "elf" else b"\xcf\xfa\xed\xfe"
+            with open(os.path.join(folder, "qenome"), "wb") as handle:
+                handle.write(magic + b"-prebuilt-" + platform["dir"].encode("ascii"))
+        code = stage_npm.main(["stage_npm.py", "--root", ROOT, "--dest", dest, "--binaries-dir", prebuilt])
+        expect("stage_npm --binaries-dir succeeds with valid binaries", code == 0, code)
+        manifest = stage_npm.load_json(os.path.join(dest, "qenome", "package.json"))
+        expect("stage_npm --binaries-dir writes release version", manifest["version"] == version, manifest)
+
+        bad_path = os.path.join(prebuilt, "linux-x64", "qenome")
+        with open(bad_path, "wb") as handle:
+            handle.write(b"not-elf")
+        try:
+            stage_npm.load_prebuilt_binaries(prebuilt)
+        except ValueError as error:
+            expect("load_prebuilt_binaries rejects wrong binary format", "elf" in str(error), error)
+        else:
+            expect("load_prebuilt_binaries rejects wrong binary format", False, "accepted wrong header")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def test_build_binary():
     work = tempfile.mkdtemp(prefix="qenome-build-")
     pattern = os.path.join(tempfile.gettempdir(), "qenome-npm-*")
@@ -187,9 +216,11 @@ def test_build_binary():
 
     def writing_run(args, **kwargs):
         calls.append(args)
-        prefix = args[args.index("--prefix") + 1]
-        os.makedirs(os.path.join(prefix, "bin"))
-        with open(os.path.join(prefix, "bin", "qenome"), "wb") as handle:
+        prefix = args[args.index("--target-dir") + 1]
+        target = args[args.index("--target") + 1]
+        out_dir = os.path.join(prefix, target, "release")
+        os.makedirs(out_dir)
+        with open(os.path.join(out_dir, "qenome"), "wb") as handle:
             handle.write(b"built-binary")
         return subprocess.CompletedProcess(args, 0, stdout="build output\n")
 
@@ -205,7 +236,7 @@ def test_build_binary():
     try:
         stage_npm.subprocess.run = writing_run
         dest = os.path.join(work, "built", "bin", "qenome")
-        log = stage_npm.build_binary(ROOT, "aarch64-macos", dest)
+        log = stage_npm.build_binary(ROOT, "aarch64-apple-darwin", dest)
         expect("build_binary copies the built binary", open(dest, "rb").read() == b"built-binary", dest)
         expect("build_binary returns the build log", log == "build output\n", log)
         expect(
@@ -215,30 +246,30 @@ def test_build_binary():
         )
         expect(
             "build_binary passes the release target",
-            any("-Doptimize=ReleaseSafe" in args and "-Dtarget=aarch64-macos" in args for args in calls),
+            any("--release" in args and "aarch64-apple-darwin" in args for args in calls),
             calls,
         )
         blocker = os.path.join(work, "blocker")
         with open(blocker, "w", encoding="utf-8") as handle:
             handle.write("x")
         try:
-            stage_npm.build_binary(ROOT, "x86_64-linux-musl", os.path.join(blocker, "bin", "qenome"))
+            stage_npm.build_binary(ROOT, "x86_64-unknown-linux-gnu", os.path.join(blocker, "bin", "qenome"))
         except stage_npm.BuildError as error:
             expect("an install failure keeps the log", error.log == "build output\n", error.log)
-            expect("an install failure names its target", "x86_64-linux-musl" in str(error), error)
+            expect("an install failure names its target", "x86_64-unknown-linux-gnu" in str(error), error)
         else:
             expect("an install failure keeps the log", False, "build succeeded")
         stage_npm.subprocess.run = failing_run
         try:
-            stage_npm.build_binary(ROOT, "x86_64-macos", os.path.join(work, "failed", "bin", "qenome"))
+            stage_npm.build_binary(ROOT, "x86_64-apple-darwin", os.path.join(work, "failed", "bin", "qenome"))
         except stage_npm.BuildError as error:
-            expect("a failed build names its target", "x86_64-macos" in str(error), error)
+            expect("a failed build names its target", "x86_64-apple-darwin" in str(error), error)
             expect("a failed build keeps the log", error.log == "compile error\n", error.log)
         else:
             expect("a failed build names its target", False, "build succeeded")
         stage_npm.subprocess.run = silent_run
         try:
-            stage_npm.build_binary(ROOT, "aarch64-linux-musl", os.path.join(work, "silent", "bin", "qenome"))
+            stage_npm.build_binary(ROOT, "aarch64-unknown-linux-gnu", os.path.join(work, "silent", "bin", "qenome"))
         except stage_npm.BuildError as error:
             expect("a build without a binary is refused", "did not write a binary" in str(error), error)
             expect("a build without a binary keeps the log", error.log == "ok\n", error.log)
@@ -257,18 +288,18 @@ def test_parallel_builds():
     seen = []
     lock = threading.Lock()
 
-    def builder(root, zig_target, dest):
+    def builder(root, rust_target, dest):
         with lock:
-            seen.append(zig_target)
+            seen.append(rust_target)
         barrier.wait()
-        return "log for " + zig_target + "\n"
+        return "log for " + rust_target + "\n"
 
-    def failing_builder(root, zig_target, dest):
+    def failing_builder(root, rust_target, dest):
         with lock:
-            seen.append(zig_target)
-        if zig_target == "x86_64-macos":
-            raise stage_npm.BuildError("zig build failed for " + zig_target, "boom\n")
-        return "log for " + zig_target + "\n"
+            seen.append(rust_target)
+        if rust_target == "x86_64-apple-darwin":
+            raise stage_npm.BuildError("cargo build failed for " + rust_target, "boom\n")
+        return "log for " + rust_target + "\n"
 
     try:
         captured = io.StringIO()
@@ -276,31 +307,35 @@ def test_parallel_builds():
             stage_npm.build_binaries(ROOT, targets, builder)
         expect(
             "every target is built",
-            sorted(seen) == sorted(platform["zig"] for platform in stage_npm.PLATFORMS),
+            sorted(seen) == sorted(platform["rust"] for platform in stage_npm.PLATFORMS),
             seen,
         )
         output = captured.getvalue()
         for platform in stage_npm.PLATFORMS:
-            block = "stage_npm: zig build -Dtarget=" + platform["zig"] + "\nlog for " + platform["zig"] + "\n"
-            expect("the log for " + platform["zig"] + " is one block", block in output, output)
+            block = (
+                "stage_npm: cargo build --release --target " + platform["rust"] + "\nlog for " + platform["rust"] + "\n"
+            )
+            expect("the log for " + platform["rust"] + " is one block", block in output, output)
         seen.clear()
         captured = io.StringIO()
         with contextlib.redirect_stdout(captured):
             try:
                 stage_npm.build_binaries(ROOT, targets, failing_builder)
             except stage_npm.BuildError as error:
-                expect("a parallel failure names its target", "x86_64-macos" in str(error), error)
+                expect("a parallel failure names its target", "x86_64-apple-darwin" in str(error), error)
             else:
                 expect("a parallel failure names its target", False, "builds succeeded")
         expect(
             "a parallel failure still builds every target",
-            sorted(seen) == sorted(platform["zig"] for platform in stage_npm.PLATFORMS),
+            sorted(seen) == sorted(platform["rust"] for platform in stage_npm.PLATFORMS),
             seen,
         )
         output = captured.getvalue()
         expect("a failed target prints its log", "boom\n" in output, output)
         expect("a failed log is printed once", output.count("boom\n") == 1, output)
-        headers = ["stage_npm: zig build -Dtarget=" + platform["zig"] + "\n" for platform in stage_npm.PLATFORMS]
+        headers = [
+            "stage_npm: cargo build --release --target " + platform["rust"] + "\n" for platform in stage_npm.PLATFORMS
+        ]
         expect("every target prints a block on failure", all(header in output for header in headers), output)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -573,8 +608,11 @@ def test_published_verify():
     expect("a registry error is retried", recovered == [], recovered)
     command = verify_published_npm.comparison_command("0.3.7", "/tmp/db", "/repo")
     expect(
-        "the post-publish command runs the improved comparison",
-        "--version" not in command and "0" in command and any(item.endswith("improved.sql") for item in command),
+        "the post-publish command runs the v3 compare subcommand",
+        "compare" in command
+        and "--version" not in command
+        and "0" in command
+        and any(item.endswith("improved.sql") for item in command),
         command,
     )
     expect(
@@ -637,6 +675,7 @@ def main():
     test_sources()
     test_render(version)
     test_stage(version)
+    test_binaries_dir(version)
     test_build_binary()
     test_parallel_builds()
     test_empty_binary()

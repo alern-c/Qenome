@@ -18,7 +18,7 @@ PLATFORMS = [
     {
         "dir": "darwin-arm64",
         "npm": "@qenome-cli/darwin-arm64",
-        "zig": "aarch64-macos",
+        "rust": "aarch64-apple-darwin",
         "kind": "macho",
         "os": ["darwin"],
         "cpu": ["arm64"],
@@ -26,7 +26,7 @@ PLATFORMS = [
     {
         "dir": "darwin-x64",
         "npm": "@qenome-cli/darwin-x64",
-        "zig": "x86_64-macos",
+        "rust": "x86_64-apple-darwin",
         "kind": "macho",
         "os": ["darwin"],
         "cpu": ["x64"],
@@ -34,7 +34,7 @@ PLATFORMS = [
     {
         "dir": "linux-arm64",
         "npm": "@qenome-cli/linux-arm64",
-        "zig": "aarch64-linux-musl",
+        "rust": "aarch64-unknown-linux-gnu",
         "kind": "elf",
         "os": ["linux"],
         "cpu": ["arm64"],
@@ -42,7 +42,7 @@ PLATFORMS = [
     {
         "dir": "linux-x64",
         "npm": "@qenome-cli/linux-x64",
-        "zig": "x86_64-linux-musl",
+        "rust": "x86_64-unknown-linux-gnu",
         "kind": "elf",
         "os": ["linux"],
         "cpu": ["x64"],
@@ -73,10 +73,21 @@ def read_version(path):
             text = handle.read()
     except (OSError, UnicodeDecodeError) as error:
         raise ValueError("cannot read " + path + ": " + str(error)) from None
-    found = re.search(r'^\s*\.version\s*=\s*"([^"]*)"', text, re.MULTILINE)
-    if found is None:
-        raise ValueError("build.zig.zon has no .version")
-    version = found.group(1)
+    section = ""
+    version = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1].strip()
+            continue
+        if section != "package":
+            continue
+        found = re.match(r'^version\s*=\s*"([^"]*)"\s*$', stripped)
+        if found is not None:
+            version = found.group(1)
+            break
+    if version is None:
+        raise ValueError("Cargo.toml has no [package] version")
     if SEMVER.match(version) is None:
         raise ValueError("version is not semver: " + version)
     return version
@@ -233,20 +244,18 @@ class BuildError(ValueError):
         self.log = log
 
 
-def build_binary(root, zig_target, dest):
+def build_binary(root, rust_target, dest):
     prefix = tempfile.mkdtemp(prefix="qenome-npm-")
     try:
         done = subprocess.run(
             [
-                "zig",
+                "cargo",
                 "build",
-                "-Doptimize=ReleaseSafe",
-                "-Dstrip=true",
-                "-Dtarget=" + zig_target,
-                "--prefix",
+                "--release",
+                "--target",
+                rust_target,
+                "--target-dir",
                 prefix,
-                "--summary",
-                "all",
             ],
             cwd=root,
             stdout=subprocess.PIPE,
@@ -256,24 +265,24 @@ def build_binary(root, zig_target, dest):
             stdin=subprocess.DEVNULL,
         )
         if done.returncode != 0:
-            raise BuildError("zig build failed for " + zig_target, done.stdout)
-        source = os.path.join(prefix, "bin", "qenome")
+            raise BuildError("cargo build failed for " + rust_target, done.stdout)
+        source = os.path.join(prefix, rust_target, "release", "qenome")
         if not os.path.isfile(source) or os.path.getsize(source) == 0:
-            raise BuildError("zig build did not write a binary for " + zig_target, done.stdout)
+            raise BuildError("cargo build did not write a binary for " + rust_target, done.stdout)
         try:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copyfile(source, dest)
             os.chmod(dest, 0o755)
         except OSError as error:
-            message = "cannot install the binary for " + zig_target + ": " + str(error)
+            message = "cannot install the binary for " + rust_target + ": " + str(error)
             raise BuildError(message, done.stdout) from error
         return done.stdout
     finally:
         shutil.rmtree(prefix, ignore_errors=True)
 
 
-def print_build_log(zig_target, log):
-    print("stage_npm: zig build -Dtarget=" + zig_target, flush=True)
+def print_build_log(rust_target, log):
+    print("stage_npm: cargo build --release --target " + rust_target, flush=True)
     if log:
         sys.stdout.write(log if log.endswith("\n") else log + "\n")
         sys.stdout.flush()
@@ -281,11 +290,11 @@ def print_build_log(zig_target, log):
 
 def build_binaries(root, targets, builder=build_binary):
     errors = {}
-    zig_targets = {platform["dir"]: platform["zig"] for platform, _ in targets}
+    rust_targets = {platform["dir"]: platform["rust"] for platform, _ in targets}
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as pool:
         pending = {}
         for platform, binary in targets:
-            pending[pool.submit(builder, root, platform["zig"], binary)] = platform["dir"]
+            pending[pool.submit(builder, root, platform["rust"], binary)] = platform["dir"]
         for done in concurrent.futures.as_completed(pending):
             directory = pending[done]
             try:
@@ -293,7 +302,7 @@ def build_binaries(root, targets, builder=build_binary):
             except (OSError, ValueError) as error:
                 log = getattr(error, "log", None)
                 errors[directory] = error
-            print_build_log(zig_targets[directory], log)
+            print_build_log(rust_targets[directory], log)
     for platform, _ in targets:
         pending_error = errors.get(platform["dir"])
         if pending_error is not None:
@@ -318,9 +327,28 @@ def assert_binary_kind(path, kind):
         raise ValueError(path + " is not a " + kind + " binary")
 
 
+def load_prebuilt_binaries(binaries_dir):
+    if not os.path.isdir(binaries_dir):
+        raise ValueError("binaries directory does not exist: " + binaries_dir)
+    binaries = {}
+    missing = []
+    for platform in PLATFORMS:
+        path = os.path.join(binaries_dir, platform["dir"], "qenome")
+        if not os.path.isfile(path):
+            missing.append(platform["dir"])
+            continue
+        if os.path.getsize(path) == 0:
+            raise ValueError("empty binary for " + platform["dir"])
+        assert_binary_kind(path, platform["kind"])
+        binaries[platform["dir"]] = path
+    if missing:
+        raise ValueError("missing binaries: " + ", ".join(missing))
+    return binaries
+
+
 def stage_distribution(root, dest, binaries=None):
     validate_sources(root)
-    version = read_version(os.path.join(root, "build.zig.zon"))
+    version = read_version(os.path.join(root, "Cargo.toml"))
     if version == PLACEHOLDER_VERSION:
         raise ValueError("refusing to stage placeholder version " + version)
     if binaries is not None:
@@ -483,6 +511,7 @@ def pack_staged(dest):
 def parse_args(argv):
     root = repo_root()
     dest = None
+    binaries_dir = None
     pack = False
     rest = argv[1:]
     while rest:
@@ -498,16 +527,22 @@ def parse_args(argv):
             dest = rest[1]
             rest = rest[2:]
             continue
-        raise ValueError("usage: python3 scripts/stage_npm.py [--root DIR] [--dest DIR] [--pack]")
+        if rest[0] == "--binaries-dir" and len(rest) > 1:
+            binaries_dir = rest[1]
+            rest = rest[2:]
+            continue
+        raise ValueError("usage: python3 scripts/stage_npm.py [--root DIR] [--dest DIR] [--binaries-dir DIR] [--pack]")
     if dest is None:
         dest = os.path.join(root, "dist", "npm")
-    return os.path.abspath(root), os.path.abspath(dest), pack
+    resolved_binaries = os.path.abspath(binaries_dir) if binaries_dir is not None else None
+    return os.path.abspath(root), os.path.abspath(dest), resolved_binaries, pack
 
 
 def main(argv):
     try:
-        root, dest, pack = parse_args(argv)
-        stage_distribution(root, dest)
+        root, dest, binaries_dir, pack = parse_args(argv)
+        binaries = load_prebuilt_binaries(binaries_dir) if binaries_dir is not None else None
+        stage_distribution(root, dest, binaries)
         if pack:
             pack_staged(dest)
     except (OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError, json.JSONDecodeError) as error:

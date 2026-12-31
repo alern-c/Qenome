@@ -9,9 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  pack:
+  detect:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     outputs:
       relevant: ${{ steps.detect.outputs.relevant }}
     steps:
@@ -35,7 +35,7 @@ jobs:
               reason="no build-relevant path changed"
               while IFS= read -r -d '' path; do
                 case "$path" in
-                  src/*|vendor/*|npm/*|skills/*|build.zig|build.zig.zon|LICENSE|NOTICE|scripts/stage_npm.py|scripts/smoke_npm.py|.github/workflows/npm.yml)
+                  src/*|vendor/*|npm/*|skills/*|Cargo.toml|Cargo.lock|build.rs|rust-toolchain.toml|LICENSE|NOTICE|scripts/stage_npm.py|scripts/smoke_npm.py|.github/workflows/npm.yml)
                     relevant=true
                     reason="build-relevant change: $path"
                     break
@@ -51,35 +51,97 @@ jobs:
             echo "The npm build will run: $reason."
           fi
 
-      - name: Read the runner CPU model for the Zig cache key
-        id: cpu_model
-        if: steps.detect.outputs.relevant != 'false'
-        run: |
-          model="$(grep -m1 '^model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^[[:space:]]*//' || true)"
-          echo "Runner CPU model: ${model:-unknown}"
-          cache_key="$(printf '%s' "$model" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')"
-          echo "Zig cache key component: ${cache_key:-unknown}"
-          printf 'cache_key=%s\n' "${cache_key:-unknown}" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Zig (resolved from build.zig.zon)
-        if: steps.detect.outputs.relevant != 'false'
-        uses: mlugg/setup-zig@v2
+  build:
+    needs: detect
+    if: needs.detect.outputs.relevant != 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: macos-15-intel
+            target: darwin-x64
+          - os: macos-latest
+            target: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
         with:
-          cache-key: ${{ steps.cpu_model.outputs.cache_key }}
+          persist-credentials: false
+
+      - name: Set up Rust (resolved from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build --release
+          mkdir -p "prebuilt/${TARGET}"
+          cp target/release/qenome "prebuilt/${TARGET}/qenome"
+          chmod 755 "prebuilt/${TARGET}/qenome"
+
+      - name: Upload native binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-binary-${{ matrix.target }}
+          path: prebuilt/${{ matrix.target }}/qenome
+          if-no-files-found: error
+
+  pack:
+    needs: [detect, build]
+    if: always() && needs.detect.result == 'success' && (needs.detect.outputs.relevant == 'false' || needs.build.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Explain the skipped npm pack
+        if: needs.detect.outputs.relevant == 'false'
+        run: echo "No build-relevant path changed; skipped the npm pack."
+
+      - uses: actions/checkout@v7
+        if: needs.detect.outputs.relevant != 'false'
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        if: steps.detect.outputs.relevant != 'false'
+        if: needs.detect.outputs.relevant != 'false'
         uses: actions/setup-node@v6
         with:
           node-version: "22"
           package-manager-cache: false
 
-      - name: Cross-compile, pack, and dry-run every package
-        if: steps.detect.outputs.relevant != 'false'
-        run: python3 scripts/stage_npm.py --pack
+      - name: Download native binaries
+        if: needs.detect.outputs.relevant != 'false'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: npm-binary-*
+          path: prebuilt
+          merge-multiple: false
+
+      - name: Arrange prebuilt directory
+        if: needs.detect.outputs.relevant != 'false'
+        run: |
+          set -euo pipefail
+          for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
+            mkdir -p "staged-binaries/${target}"
+            cp "prebuilt/npm-binary-${target}/qenome" "staged-binaries/${target}/qenome"
+            chmod 755 "staged-binaries/${target}/qenome"
+          done
+
+      - name: Stage, pack, and dry-run every package
+        if: needs.detect.outputs.relevant != 'false'
+        run: python3 scripts/stage_npm.py --binaries-dir staged-binaries --pack
 
       - name: Upload the packed tarballs
-        if: steps.detect.outputs.relevant != 'false'
+        if: needs.detect.outputs.relevant != 'false'
         uses: actions/upload-artifact@v7
         with:
           name: npm-tarballs
@@ -87,7 +149,7 @@ jobs:
           if-no-files-found: error
 
   smoke:
-    needs: pack
+    needs: [detect, pack]
     strategy:
       fail-fast: false
       matrix:
@@ -104,30 +166,30 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Explain the skipped npm smoke test
-        if: needs.pack.outputs.relevant == 'false'
+        if: needs.detect.outputs.relevant == 'false'
         run: echo "No build-relevant path changed; skipped the npm smoke test."
 
       - uses: actions/checkout@v7
-        if: needs.pack.outputs.relevant != 'false'
+        if: needs.detect.outputs.relevant != 'false'
         with:
           persist-credentials: false
 
       - name: Set up Node.js
-        if: needs.pack.outputs.relevant != 'false'
+        if: needs.detect.outputs.relevant != 'false'
         uses: actions/setup-node@v6
         with:
           node-version: "22"
           package-manager-cache: false
 
       - name: Download the packed tarballs
-        if: needs.pack.outputs.relevant != 'false'
+        if: needs.detect.outputs.relevant != 'false'
         uses: actions/download-artifact@v8
         with:
           name: npm-tarballs
           path: dist/npm
 
       - name: Install the tarballs and run npx qenome --version
-        if: needs.pack.outputs.relevant != 'false'
+        if: needs.detect.outputs.relevant != 'false'
         env:
           QENOME_SMOKE_TARGET: ${{ matrix.target }}
         run: python3 scripts/smoke_npm.py
