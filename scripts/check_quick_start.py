@@ -18,7 +18,7 @@ HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 EXPECT = re.compile(r"^(.+?)\s+#\s*expect:\s*(.+)$")
 RESULT_ROW = re.compile(r"^\s+result rows\s+(\S+)")
 VERDICT = re.compile(r"^\s+verdict\s+([A-Za-z][A-Za-z-]*)")
-RECOMMENDATION = re.compile(r"^Recommendation:\s*(\S+)\s*$")
+RECOMMENDATION = re.compile(r"^(?:Recommendation|recommended):\s*(\S+)\s*$")
 REQUIRED_RESULTS = (
     {"result": "match", "verdict": "improved", "exit": 0},
     {"result": "match", "verdict": "no-effect", "exit": 0},

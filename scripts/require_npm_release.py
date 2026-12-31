@@ -60,7 +60,7 @@ def main(argv):
         return 2
     root = stage_npm.repo_root()
     try:
-        version = stage_npm.read_version(os.path.join(root, "build.zig.zon"))
+        version = stage_npm.read_version(os.path.join(root, "Cargo.toml"))
     except ValueError as error:
         sys.stderr.write("require_npm_release: " + str(error) + "\n")
         return 1

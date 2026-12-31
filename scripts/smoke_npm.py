@@ -127,7 +127,7 @@ def main(argv):
     if pack_dir is None:
         pack_dir = os.path.join(root, "dist", "npm")
     try:
-        version = stage_npm.read_version(os.path.join(root, "build.zig.zon"))
+        version = stage_npm.read_version(os.path.join(root, "Cargo.toml"))
         target = node_target()
         expected = os.environ.get("QENOME_SMOKE_TARGET", "")
         print("smoke_npm: node target " + target, flush=True)

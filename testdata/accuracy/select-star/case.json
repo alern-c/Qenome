@@ -30,21 +30,6 @@
       "direction": "decrease",
       "max_ratio": 0.01
     },
-    "rows_written": "same",
-    "sql_warnings": {
-      "contains": [
-        {
-          "code": "select_star",
-          "severity": "info",
-          "plan_checked": false
-        }
-      ]
-    },
-    "human": {
-      "contains": [
-        "SQL warnings",
-        "select_star"
-      ]
-    }
+    "rows_written": "same"
   }
 }

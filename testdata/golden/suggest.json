@@ -1,32 +1,126 @@
 {
-  "batch_schema_version": 1,
+  "schema_version": 3,
+  "command": "suggest",
+  "ok": true,
   "exit_code": 0,
+  "index_needed": true,
+  "database": "testdata/generated/qenome-fixture.db",
+  "select": "testdata/cases/improved.sql",
   "recommended": "suggested:1",
-  "summary": [
+  "candidates": [
     {
       "candidate": "suggested:1",
-      "source": "suggested",
-      "index_sql_text": "CREATE INDEX events_idx_38e08b36 ON events(customer_id);",
-      "status": "compared",
-      "failure": null,
-      "improved": 1,
-      "no_effect": 0,
-      "needs_check": 0,
-      "mismatch": 0,
-      "incomparable": 0,
-      "timeout": 0,
-      "not_judged": 0,
-      "size_increase": 2170880
-    }
-  ],
-  "results": [
-    {
-      "query": "testdata/cases/improved.sql",
-      "candidate": "suggested:1",
-      "status": "compared",
-      "comparison": {"schema_version":2,"exit_code":0,"statement":"select","verdict":"improved","verdict_reasons":[],"result":"match","row_order":"same","result_reasons":[],"row_differences":{"baseline_only":0,"variant_only":0,"baseline_only_examples":[],"variant_only_examples":[]},"plan_changed":true,"baseline":{"rows":100,"plan":[{"id":2,"parent":0,"kind":"scan","covering":false,"automatic":false,"detail":"SCAN events"}],"counters":{"rows_read":200000,"rows_written":0,"fullscan_steps":199999,"vm_steps":600407,"sort_ops":0,"autoindex_rows":0}},"variant":{"rows":100,"plan":[{"id":3,"parent":0,"kind":"search","covering":false,"automatic":false,"detail":"SEARCH events USING INDEX events_idx_38e08b36 (customer_id=?)"}],"counters":{"rows_read":101,"rows_written":0,"fullscan_steps":0,"vm_steps":710,"sort_ops":0,"autoindex_rows":0}},"timing":null,"warnings":[{"code":"no_analyze_stats","message":"The candidate index table has no non-empty sqlite_stat1 entry. Test an ANALYZE'd copy with representative data; this check does not run ANALYZE."}],"size_bytes":{"baseline":5087232,"variant":7258112,"increase":2170880},"inputs":{"database":"testdata/generated/qenome-fixture.db","select":"testdata/cases/improved.sql","index_sql":"suggested:1"},"environment":{"qenome_version":"<version>","sqlite_version":"3.54.1","sqlite_source_id":"2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76","zig_version":"0.17.1","build_mode":"<build-mode>","os":"<os>","arch":"<arch>","work_dir_parent":"<work-dir-parent>"},"measurement":{"runs_per_copy":0,"warmup":"1 per copy (the run whose rows were compared, not timed)","order":"each round: baseline-baseline A/A, then alternating baseline-variant or variant-baseline (ABBA)","scope":"sqlite3_step from the reset statement to SQLITE_DONE with the interrupt checks; columns are not read; prepare, bind, and the plan read are not timed","cache":"warm; each copy reuses its connection and page cache, and its file was just written"},"binds":[{"number":1,"type":"int"}]}
+      "sql": "CREATE INDEX events_idx_38e08b36 ON events(customer_id);",
+      "verdict": "improved",
+      "result": "match",
+      "baseline_rows_read": 200000,
+      "variant_rows_read": 101,
+      "size_increase_bytes": 2170880,
+      "reasons": [],
+      "comparison": {
+        "baseline": {
+          "counters": {
+            "autoindex_rows": 0,
+            "fullscan_steps": 199999,
+            "rows_read": 200000,
+            "rows_written": 0,
+            "sort_ops": 0,
+            "vm_steps": 600407
+          },
+          "plan": [
+            {
+              "automatic": false,
+              "covering": false,
+              "detail": "SCAN events",
+              "id": 2,
+              "kind": "scan",
+              "parent": 0
+            }
+          ],
+          "rows": 100
+        },
+        "binds": [
+          {
+            "number": 1,
+            "type": "int"
+          }
+        ],
+        "command": "suggest",
+        "environment": {
+          "arch": "<arch>",
+          "build_mode": "<build-mode>",
+          "os": "<os>",
+          "qenome_version": "<version>",
+          "rust_version": "1.100.0",
+          "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
+          "sqlite_version": "3.54.1",
+          "work_dir_parent": "<work-dir-parent>"
+        },
+        "exit_code": 0,
+        "inputs": {
+          "database": "testdata/generated/qenome-fixture.db",
+          "index_sql": "suggested:1",
+          "select": "testdata/cases/improved.sql"
+        },
+        "local_measurement_note": "Measured on a local sandbox copy; this does not guarantee production D1 latency or billing.",
+        "measurement": {
+          "cache": "warm; each copy reuses its connection and page cache, and its file was just written",
+          "order": "each round: baseline-baseline A/A, then alternating baseline-variant or variant-baseline (ABBA)",
+          "runs_per_copy": 0,
+          "scope": "sqlite3_step from the reset statement to SQLITE_DONE with the interrupt checks; columns are not read; prepare, bind, and the plan read are not timed",
+          "warmup": "1 per copy (the run whose rows were compared, not timed)"
+        },
+        "ok": true,
+        "plan_changed": true,
+        "result": "match",
+        "result_reasons": [],
+        "row_differences": {
+          "baseline_only": 0,
+          "baseline_only_examples": [],
+          "variant_only": 0,
+          "variant_only_examples": []
+        },
+        "row_order": "same",
+        "schema_version": 3,
+        "size_bytes": {
+          "baseline": 5087232,
+          "increase": 2170880,
+          "variant": 7258112
+        },
+        "statement": "select",
+        "timing": null,
+        "variant": {
+          "counters": {
+            "autoindex_rows": 0,
+            "fullscan_steps": 0,
+            "rows_read": 101,
+            "rows_written": 0,
+            "sort_ops": 0,
+            "vm_steps": 710
+          },
+          "plan": [
+            {
+              "automatic": false,
+              "covering": false,
+              "detail": "SEARCH events USING INDEX events_idx_38e08b36 (customer_id=?)",
+              "id": 3,
+              "kind": "search",
+              "parent": 0
+            }
+          ],
+          "rows": 100
+        },
+        "verdict": "improved",
+        "verdict_reasons": [],
+        "warnings": [
+          {
+            "code": "no_analyze_stats",
+            "message": "The candidate index table has no non-empty sqlite_stat1 entry. Test an ANALYZE'd copy with representative data; this check does not run ANALYZE."
+          }
+        ]
+      }
     }
   ],
   "warnings": [],
-  "sql_warnings": []
+  "local_measurement_note": "Measured on a local sandbox copy; this does not guarantee production D1 latency or billing."
 }

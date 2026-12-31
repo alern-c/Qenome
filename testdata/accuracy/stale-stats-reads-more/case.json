@@ -7,10 +7,10 @@
     "2:text:ok"
   ],
   "expect": {
-    "exit": 0,
-    "exit_code": 0,
+    "exit": 6,
+    "exit_code": 6,
     "result": "match",
-    "verdict": "needs-check",
+    "verdict": "regressed",
     "plan_changed": true,
     "baseline_plan": {
       "contains": [

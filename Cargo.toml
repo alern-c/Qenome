@@ -1,0 +1,16 @@
+[package]
+name = "qenome"
+version = "0.4.3"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+lexopt = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+strip = true

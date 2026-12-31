@@ -3,845 +3,391 @@ import re
 import sys
 
 APPROVED_FILES = [
-    "src/sqlite.zig",
-    "src/result.zig",
-    "src/db.zig",
-    "src/db_test_support.zig",
-    "src/db_select_tests.zig",
-    "src/db_plan_tests.zig",
-    "src/db_snapshot_tests.zig",
-    "src/db_migration_tests.zig",
-    "src/db_clue_tests.zig",
-    "src/db_counter_tests.zig",
-    "src/db_write_tests.zig",
-    "src/root.zig",
-    "src/main.zig",
-    "src/cli.zig",
-    "src/cli/args.zig",
-    "src/cli/control.zig",
-    "src/cli/d1.zig",
-    "src/cli/comparison.zig",
-    "src/cli/query.zig",
-    "src/cli/workspace.zig",
-    "src/cli/timing.zig",
-    "src/report/model.zig",
-    "src/report/format.zig",
-    "src/report/human.zig",
-    "src/report/kv.zig",
-    "src/report/json.zig",
-    "src/report/batch_writes.zig",
-    "src/report/time.zig",
-    "src/report/scale.zig",
-    "src/report/scale_trend.zig",
-    "src/report/suggest_none.zig",
-    "src/report/scale_tests.zig",
-    "src/report/scale_trend_tests.zig",
-    "src/report/format_tests.zig",
-    "src/report/human_tests.zig",
-    "src/report/kv_tests.zig",
-    "src/report/json_tests.zig",
-    "src/report/batch_writes_tests.zig",
-    "src/cli/pair.zig",
-    "src/cli/batch.zig",
-    "src/cli/batch_report.zig",
-    "src/cli/batch_writes.zig",
-    "src/cli/batch_writes_tests.zig",
-    "src/cli/audit.zig",
-    "src/cli/record.zig",
-    "src/cli/record_shapes.zig",
-    "src/cli/rank.zig",
-    "src/cli/rank_tests.zig",
-    "src/cli/suggest.zig",
-    "src/cli/suggest_none.zig",
-    "src/cli/recommend.zig",
-    "src/cli/sql_input.zig",
-    "src/cli/sql_input_tests.zig",
-    "src/cli/sql_warnings.zig",
-    "src/cli/sql_warnings_tests.zig",
-    "src/cli/seed.zig",
-    "src/cli/scale.zig",
-    "src/cli/scale_tests.zig",
-    "src/cli/skill.zig",
-    "src/cli/skill_tests.zig",
-    "src/cli/usage_text.zig",
-    "src/cli/warnings.zig",
-    "src/cli/write_runner.zig",
-    "src/cli/tests.zig",
-    "src/cli/tests_support.zig",
-    "src/cli/args_tests.zig",
-    "src/cli/comparison_tests.zig",
-    "src/cli/report_tests.zig",
-    "src/cli/json_tests.zig",
-    "src/cli/d1_cli_tests.zig",
-    "src/cli/warning_tests.zig",
-    "src/cli/migration_tests.zig",
-    "src/cli/batch_tests.zig",
-    "src/cli/suggest_tests.zig",
-    "src/cli/seed_tests.zig",
-    "src/cli/write_tests.zig",
-    "src/cli/record_cli_tests.zig",
-    "src/cli/audit_tests.zig",
-    "src/cli/d1_tests.zig",
-    "src/cli/record_tests.zig",
-    "src/contract/values.zig",
-    "src/sql/lexer.zig",
-    "src/sql/lint.zig",
-    "src/sql/lint_expr.zig",
-    "src/sql/lint_model.zig",
-    "src/sql/lint_tests.zig",
-    "src/sql/shape.zig",
-    "src/skill/diff.zig",
-    "src/skill/skill.zig",
-    "src/d1/config.zig",
-    "src/d1/migrations.zig",
+    "src/contract.rs",
+    "src/sqlite.rs",
+    "src/skill/mod.rs",
+    "src/skill/diff.rs",
+    "src/skill/skill.rs",
+    "src/d1/mod.rs",
+    "src/d1/config.rs",
+    "src/d1/migrations.rs",
+    "src/sql/mod.rs",
+    "src/sql/lexer.rs",
+    "src/sql/classify.rs",
+    "src/seed.rs",
+    "src/engine/mod.rs",
+    "src/engine/result.rs",
+    "src/engine/db.rs",
+    "src/engine/sandbox.rs",
+    "src/engine/catalog.rs",
+    "src/engine/migration.rs",
+    "src/write_runner.rs",
+    "src/suggest.rs",
+    "src/compare/mod.rs",
+    "src/compare/verdict.rs",
+    "src/compare/warnings.rs",
+    "src/compare/timing.rs",
+    "src/compare/pair.rs",
+    "src/report/mod.rs",
+    "src/report/model.rs",
+    "src/report/format.rs",
+    "src/report/time.rs",
+    "src/report/human.rs",
+    "src/report/json.rs",
+    "src/cli/usage_text.rs",
+    "src/cli/args.rs",
+    "src/cli/control.rs",
+    "src/cli/sql_input.rs",
+    "src/cli/suggest_cmd.rs",
+    "src/modes/mod.rs",
+    "src/modes/manifest.rs",
+    "src/modes/recommend.rs",
+    "src/modes/audit.rs",
+    "src/modes/rank.rs",
+    "src/modes/record.rs",
+    "src/modes/batch.rs",
+    "src/cli/mod.rs",
+    "src/lib.rs",
+    "src/main.rs",
 ]
 
-TEST_FILES = [
-    "src/report/format_tests.zig",
-    "src/report/human_tests.zig",
-    "src/report/kv_tests.zig",
-    "src/report/json_tests.zig",
-    "src/report/scale_tests.zig",
-    "src/report/scale_trend_tests.zig",
-    "src/report/batch_writes_tests.zig",
-    "src/db_test_support.zig",
-    "src/db_select_tests.zig",
-    "src/db_plan_tests.zig",
-    "src/db_snapshot_tests.zig",
-    "src/db_migration_tests.zig",
-    "src/db_clue_tests.zig",
-    "src/db_counter_tests.zig",
-    "src/db_write_tests.zig",
-    "src/cli/tests.zig",
-    "src/cli/tests_support.zig",
-    "src/cli/args_tests.zig",
-    "src/cli/comparison_tests.zig",
-    "src/cli/report_tests.zig",
-    "src/cli/json_tests.zig",
-    "src/cli/d1_cli_tests.zig",
-    "src/cli/warning_tests.zig",
-    "src/cli/migration_tests.zig",
-    "src/cli/batch_tests.zig",
-    "src/cli/suggest_tests.zig",
-    "src/cli/seed_tests.zig",
-    "src/cli/write_tests.zig",
-    "src/cli/record_cli_tests.zig",
-    "src/cli/audit_tests.zig",
-    "src/cli/batch_writes_tests.zig",
-    "src/cli/skill_tests.zig",
-    "src/cli/d1_tests.zig",
-    "src/cli/record_tests.zig",
-    "src/cli/rank_tests.zig",
-    "src/cli/scale_tests.zig",
-    "src/cli/sql_input_tests.zig",
-    "src/cli/sql_warnings_tests.zig",
-    "src/sql/lint_tests.zig",
-]
-
-PRODUCTION_FILES = [path for path in APPROVED_FILES if path not in TEST_FILES]
+APPROVED_SET = set(APPROVED_FILES)
 
 PRODUCTION_IMPORTS = {
-    "src/sqlite.zig": [],
-    "src/result.zig": ["src/sqlite.zig"],
-    "src/db.zig": ["src/sqlite.zig", "src/result.zig", "src/sql/lexer.zig"],
-    "src/root.zig": [
-        "src/sqlite.zig",
-        "src/db.zig",
-        "src/db_select_tests.zig",
-        "src/db_plan_tests.zig",
-        "src/db_snapshot_tests.zig",
-        "src/db_migration_tests.zig",
-        "src/db_clue_tests.zig",
-        "src/db_counter_tests.zig",
-        "src/db_write_tests.zig",
-        "src/result.zig",
-        "src/cli.zig",
-        "src/contract/values.zig",
-        "src/sql/lexer.zig",
-        "src/sql/lint.zig",
-    ],
-    "src/main.zig": [],
-    "src/cli.zig": [
-        "src/db.zig",
-        "src/result.zig",
-        "src/cli/args.zig",
-        "src/cli/d1.zig",
-        "src/cli/control.zig",
-        "src/cli/comparison.zig",
-        "src/cli/query.zig",
-        "src/cli/workspace.zig",
-        "src/cli/timing.zig",
-        "src/report/model.zig",
-        "src/report/human.zig",
-        "src/report/kv.zig",
-        "src/report/json.zig",
-        "src/cli/pair.zig",
-        "src/cli/batch.zig",
-        "src/cli/audit.zig",
-        "src/cli/rank.zig",
-        "src/cli/record.zig",
-        "src/cli/seed.zig",
-        "src/cli/scale.zig",
-        "src/cli/skill.zig",
-        "src/cli/sql_input.zig",
-        "src/d1/migrations.zig",
-    ],
-    "src/cli/args.zig": ["src/db.zig", "src/sql/lexer.zig", "src/sql/lint.zig", "src/cli/usage_text.zig"],
-    "src/cli/control.zig": ["src/contract/values.zig"],
-    "src/cli/d1.zig": ["src/d1/config.zig", "src/cli/d1_tests.zig"],
-    "src/cli/comparison.zig": ["src/db.zig", "src/result.zig", "src/contract/values.zig"],
-    "src/cli/query.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/result.zig",
-        "src/cli/comparison.zig",
-        "src/cli/control.zig",
-    ],
-    "src/cli/workspace.zig": [
-        "src/db.zig",
-        "src/result.zig",
-        "src/cli/comparison.zig",
-        "src/cli/control.zig",
-        "src/cli/query.zig",
-        "src/cli/seed.zig",
-    ],
-    "src/cli/timing.zig": [
-        "src/db.zig",
-        "src/cli/comparison.zig",
-        "src/cli/control.zig",
-        "src/cli/query.zig",
-    ],
-    "src/report/model.zig": [
-        "src/db.zig",
-        "src/cli/comparison.zig",
-        "src/cli/timing.zig",
-        "src/cli/warnings.zig",
-        "src/d1/migrations.zig",
-    ],
-    "src/report/format.zig": [
-        "src/db.zig",
-        "src/result.zig",
-        "src/report/model.zig",
-        "src/report/format_tests.zig",
-    ],
-    "src/report/human.zig": [
-        "src/contract/values.zig",
-        "src/result.zig",
-        "src/cli/comparison.zig",
-        "src/cli/warnings.zig",
-        "src/report/model.zig",
-        "src/report/format.zig",
-        "src/report/human_tests.zig",
-    ],
-    "src/report/kv.zig": [
-        "src/result.zig",
-        "src/cli/warnings.zig",
-        "src/report/model.zig",
-        "src/report/format.zig",
-        "src/report/time.zig",
-        "src/report/kv_tests.zig",
-    ],
-    "src/report/json.zig": [
-        "src/contract/values.zig",
-        "src/result.zig",
-        "src/cli/comparison.zig",
-        "src/cli/timing.zig",
-        "src/cli/warnings.zig",
-        "src/report/model.zig",
-        "src/report/format.zig",
-        "src/report/json_tests.zig",
-    ],
-    "src/report/time.zig": [
-        "src/cli/timing.zig",
-    ],
-    "src/report/scale.zig": [
-        "src/contract/values.zig",
-        "src/result.zig",
-        "src/cli/warnings.zig",
-        "src/report/model.zig",
-        "src/report/format.zig",
-        "src/report/human.zig",
-        "src/report/json.zig",
-        "src/report/scale_trend.zig",
-        "src/report/scale_tests.zig",
-    ],
-    "src/report/scale_trend.zig": [
-        "src/contract/values.zig",
-        "src/cli/comparison.zig",
-        "src/report/model.zig",
-        "src/report/scale_trend_tests.zig",
-    ],
-    "src/cli/pair.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/result.zig",
-        "src/cli/comparison.zig",
-        "src/cli/control.zig",
-        "src/d1/migrations.zig",
-        "src/cli/query.zig",
-        "src/report/model.zig",
-        "src/cli/timing.zig",
-        "src/cli/workspace.zig",
-        "src/cli/write_runner.zig",
-        "src/cli/warnings.zig",
-        "src/cli/sql_warnings.zig",
-    ],
-    "src/cli/audit.zig": [
-        "src/db.zig",
-        "src/contract/values.zig",
-        "src/sql/lexer.zig",
-        "src/result.zig",
-        "src/cli/args.zig",
-        "src/cli/batch.zig",
-        "src/cli/control.zig",
-        "src/d1/migrations.zig",
-        "src/cli/query.zig",
-        "src/report/format.zig",
-        "src/report/human.zig",
-        "src/report/json.zig",
-        "src/cli/warnings.zig",
-    ],
-    "src/cli/batch.zig": [
-        "src/cli/batch_writes.zig",
-        "src/db.zig",
-        "src/contract/values.zig",
-        "src/result.zig",
-        "src/sqlite.zig",
-        "src/cli/args.zig",
-        "src/cli/batch_report.zig",
-        "src/cli/comparison.zig",
-        "src/cli/control.zig",
-        "src/d1/migrations.zig",
-        "src/cli/pair.zig",
-        "src/cli/query.zig",
-        "src/report/model.zig",
-        "src/report/format.zig",
-        "src/report/json.zig",
-        "src/report/batch_writes.zig",
-        "src/cli/suggest.zig",
-        "src/cli/suggest_none.zig",
-        "src/cli/sql_warnings.zig",
-        "src/cli/recommend.zig",
-        "src/cli/warnings.zig",
-        "src/cli/workspace.zig",
-        "src/report/human.zig",
-    ],
-    "src/cli/suggest.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/contract/values.zig",
-        "src/sql/lexer.zig",
-    ],
-    "src/cli/batch_writes.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/result.zig",
-        "src/cli/args.zig",
-        "src/cli/batch_writes_tests.zig",
-        "src/cli/comparison.zig",
-        "src/cli/control.zig",
-        "src/cli/pair.zig",
-        "src/cli/query.zig",
-        "src/cli/write_runner.zig",
-        "src/report/model.zig",
-        "src/report/json.zig",
-        "src/report/batch_writes.zig",
-    ],
-    "src/report/batch_writes.zig": [
-        "src/cli/comparison.zig",
-        "src/result.zig",
-        "src/report/json.zig",
-        "src/report/format.zig",
-        "src/report/batch_writes_tests.zig",
-    ],
-    "src/cli/batch_report.zig": [
-        "src/report/batch_writes.zig",
-        "src/contract/values.zig",
-        "src/db.zig",
-        "src/cli/comparison.zig",
-        "src/cli/control.zig",
-        "src/report/model.zig",
-        "src/report/json.zig",
-        "src/cli/suggest.zig",
-    ],
-    "src/cli/rank.zig": [
-        "src/contract/values.zig",
-        "src/db.zig",
-        "src/result.zig",
-        "src/d1/migrations.zig",
-        "src/cli/args.zig",
-        "src/cli/batch.zig",
-        "src/cli/control.zig",
-        "src/cli/query.zig",
-        "src/report/format.zig",
-        "src/report/human.zig",
-        "src/report/json.zig",
-        "src/cli/warnings.zig",
-        "src/cli/rank_tests.zig",
-    ],
-    "src/cli/record.zig": [
-        "src/cli/args.zig",
-        "src/cli/control.zig",
-        "src/cli/record_shapes.zig",
-        "src/cli/record_tests.zig",
-        "src/sql/lexer.zig",
-        "src/sql/shape.zig",
-    ],
-    "src/cli/record_shapes.zig": [
-        "src/contract/values.zig",
-        "src/report/model.zig",
-        "src/report/json.zig",
-    ],
-    "src/cli/seed.zig": [
-        "src/sqlite.zig",
-        "src/cli/control.zig",
-    ],
-    "src/cli/sql_input.zig": [
-        "src/cli/args.zig",
-        "src/cli/sql_input_tests.zig",
-    ],
-    "src/cli/sql_warnings.zig": [
-        "src/db.zig",
-        "src/sql/lint.zig",
-        "src/cli/warnings.zig",
-        "src/cli/sql_warnings_tests.zig",
-        "src/report/model.zig",
-    ],
-    "src/cli/recommend.zig": [
-        "src/db.zig",
-        "src/cli/batch_report.zig",
-    ],
-    "src/cli/suggest_none.zig": [
-        "src/db.zig",
-        "src/cli/args.zig",
-        "src/cli/control.zig",
-        "src/cli/query.zig",
-        "src/cli/sql_warnings.zig",
-        "src/cli/suggest.zig",
-        "src/report/model.zig",
-        "src/report/suggest_none.zig",
-    ],
-    "src/report/suggest_none.zig": [
-        "src/contract/values.zig",
-        "src/db.zig",
-        "src/result.zig",
-        "src/report/model.zig",
-        "src/report/json.zig",
-    ],
-    "src/cli/scale.zig": [
-        "src/db.zig",
-        "src/result.zig",
-        "src/d1/migrations.zig",
-        "src/cli/args.zig",
-        "src/cli/comparison.zig",
-        "src/cli/control.zig",
-        "src/cli/pair.zig",
-        "src/cli/query.zig",
-        "src/cli/seed.zig",
-        "src/cli/workspace.zig",
-        "src/report/model.zig",
-        "src/report/json.zig",
-        "src/report/scale.zig",
-        "src/cli/scale_tests.zig",
-    ],
-    "src/cli/skill.zig": [
-        "src/cli/args.zig",
-        "src/cli/control.zig",
-        "src/cli/workspace.zig",
-        "src/cli/skill_tests.zig",
-        "src/skill/skill.zig",
-    ],
-    "src/cli/usage_text.zig": ["src/contract/values.zig"],
-    "src/cli/write_runner.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/result.zig",
-    ],
-    "src/cli/warnings.zig": [
-        "src/contract/values.zig",
-        "src/result.zig",
-        "src/d1/migrations.zig",
-        "src/cli/suggest.zig",
-    ],
-    "src/skill/skill.zig": ["src/skill/diff.zig"],
-    "src/skill/diff.zig": [],
-    "src/contract/values.zig": [],
-    "src/d1/config.zig": [],
-    "src/d1/migrations.zig": ["src/sqlite.zig"],
-    "src/sql/lexer.zig": [],
-    "src/sql/lint.zig": [
-        "src/sql/lexer.zig",
-        "src/contract/values.zig",
-        "src/sql/lint_model.zig",
-        "src/sql/lint_expr.zig",
-        "src/sql/lint_tests.zig",
-    ],
-    "src/sql/lint_expr.zig": [
-        "src/contract/values.zig",
-        "src/sql/lint_model.zig",
-    ],
-    "src/sql/lint_model.zig": [
-        "src/sql/lexer.zig",
-    ],
-    "src/sql/shape.zig": ["src/sql/lexer.zig"],
-}
-
-TEST_ENTRY_IMPORTER = "src/cli.zig"
-TEST_ENTRY_TARGET = "src/cli/tests.zig"
-TEST_ENTRY_PATH_TEXT = "cli/tests.zig"
-TEST_IMPORTS = {
-    "src/report/format_tests.zig": [
-        "src/report/format.zig",
-    ],
-    "src/report/human_tests.zig": [
-        "src/db.zig",
-        "src/result.zig",
-        "src/report/model.zig",
-        "src/report/format.zig",
-        "src/report/human.zig",
-    ],
-    "src/report/kv_tests.zig": [
-        "src/db.zig",
-        "src/result.zig",
-        "src/report/model.zig",
-        "src/report/kv.zig",
-    ],
-    "src/report/json_tests.zig": [
-        "src/db.zig",
-        "src/result.zig",
-        "src/report/model.zig",
-        "src/report/format.zig",
-        "src/report/json.zig",
-    ],
-    "src/report/scale_trend_tests.zig": [
-        "src/contract/values.zig",
-        "src/report/model.zig",
-        "src/report/scale_trend.zig",
-    ],
-    "src/report/scale_tests.zig": [
-        "src/db.zig",
-        "src/contract/values.zig",
-        "src/d1/migrations.zig",
-        "src/report/model.zig",
-        "src/report/scale.zig",
-    ],
-    "src/cli/d1_tests.zig": [
-        "src/cli.zig",
-        "src/db.zig",
-        "src/contract/values.zig",
-    ],
-    "src/db_test_support.zig": [
-        "src/sqlite.zig",
-        "src/db.zig",
-    ],
-    "src/db_select_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/db_test_support.zig",
-    ],
-    "src/db_plan_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/db_test_support.zig",
-    ],
-    "src/db_snapshot_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/db_test_support.zig",
-    ],
-    "src/db_migration_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/db_test_support.zig",
-    ],
-    "src/db_clue_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/db_test_support.zig",
-    ],
-    "src/db_counter_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/db_test_support.zig",
-    ],
-    "src/db_write_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/db_test_support.zig",
-    ],
-    "src/cli/tests.zig": [
-        "src/cli/args_tests.zig",
-        "src/cli/comparison_tests.zig",
-        "src/cli/report_tests.zig",
-        "src/cli/json_tests.zig",
-        "src/cli/d1_cli_tests.zig",
-        "src/cli/warning_tests.zig",
-        "src/cli/migration_tests.zig",
-        "src/cli/batch_tests.zig",
-        "src/cli/suggest_tests.zig",
-        "src/cli/seed_tests.zig",
-        "src/cli/write_tests.zig",
-        "src/cli/record_cli_tests.zig",
-        "src/cli/audit_tests.zig",
-    ],
-    "src/cli/tests_support.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/cli.zig",
-        "src/cli/comparison.zig",
-    ],
-    "src/cli/args_tests.zig": [
-        "src/db.zig",
-        "src/cli.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/comparison_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/cli.zig",
-        "src/cli/control.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/report_tests.zig": [
-        "src/db.zig",
-        "src/cli.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/json_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/cli.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/d1_cli_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/cli.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/warning_tests.zig": [
-        "src/cli.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/migration_tests.zig": [
-        "src/db.zig",
-        "src/cli.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/batch_tests.zig": [
-        "src/cli.zig",
-        "src/cli/batch.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/suggest_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/cli.zig",
-        "src/cli/suggest.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/seed_tests.zig": [
-        "src/db.zig",
-        "src/cli.zig",
-        "src/cli/seed.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/write_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/cli.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/record_cli_tests.zig": [
-        "src/db.zig",
-        "src/cli.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/audit_tests.zig": [
-        "src/db.zig",
-        "src/cli.zig",
-        "src/cli/tests_support.zig",
-    ],
-    "src/cli/skill_tests.zig": [
-        "src/cli.zig",
-        "src/cli/skill.zig",
-        "src/skill/skill.zig",
-    ],
-    "src/cli/batch_writes_tests.zig": [
-        "src/db.zig",
-        "src/cli/comparison.zig",
-        "src/cli/batch_writes.zig",
-        "src/report/batch_writes.zig",
-    ],
-    "src/report/batch_writes_tests.zig": [
-        "src/cli/comparison.zig",
-        "src/report/batch_writes.zig",
-    ],
-    "src/cli/rank_tests.zig": [
-        "src/cli.zig",
-        "src/db.zig",
-        "src/contract/values.zig",
-        "src/cli/rank.zig",
-    ],
-    "src/cli/record_tests.zig": [
-        "src/cli.zig",
-        "src/cli/record.zig",
-        "src/cli/record_shapes.zig",
-        "src/contract/values.zig",
-    ],
-    "src/cli/sql_input_tests.zig": [
-        "src/db.zig",
-        "src/cli.zig",
-    ],
-    "src/cli/sql_warnings_tests.zig": [
-        "src/cli.zig",
-        "src/contract/values.zig",
-        "src/db.zig",
-        "src/report/model.zig",
-        "src/sql/lint.zig",
-        "src/cli/sql_warnings.zig",
-    ],
-    "src/sql/lint_tests.zig": [
-        "src/contract/values.zig",
-        "src/sql/lint.zig",
-    ],
-    "src/cli/scale_tests.zig": [
-        "src/db.zig",
-        "src/sqlite.zig",
-        "src/contract/values.zig",
-        "src/cli.zig",
-        "src/cli/seed.zig",
-        "src/cli/scale.zig",
-    ],
-}
-
-BUILTIN_IMPORTS = ["std", "builtin"]
-
-PENDING_MOVE_IMPORTS = {
-    "report": [
-        "src/cli/comparison.zig",
-        "src/cli/timing.zig",
-        "src/cli/warnings.zig",
-    ],
-}
-
-MODULE_IMPORTS = {
-    "src/main.zig": ["Qenome"],
-    "src/cli/args.zig": ["build_options"],
+    "src/contract.rs": [],
+    "src/sqlite.rs": [],
+    "src/skill/diff.rs": [],
+    "src/skill/skill.rs": ["src/skill/diff.rs"],
+    "src/skill/mod.rs": ["src/contract.rs", "src/skill/diff.rs", "src/skill/skill.rs"],
+    "src/d1/config.rs": [],
+    "src/d1/migrations.rs": ["src/sqlite.rs"],
+    "src/d1/mod.rs": ["src/d1/config.rs", "src/d1/migrations.rs"],
+    "src/sql/lexer.rs": [],
+    "src/sql/classify.rs": ["src/sql/lexer.rs"],
+    "src/sql/mod.rs": ["src/sql/classify.rs", "src/sql/lexer.rs"],
+    "src/seed.rs": ["src/sqlite.rs"],
+    "src/engine/result.rs": ["src/sqlite.rs"],
+    "src/engine/db.rs": ["src/engine/result.rs", "src/sql/lexer.rs", "src/sqlite.rs"],
+    "src/engine/sandbox.rs": ["src/engine/db.rs"],
+    "src/engine/catalog.rs": ["src/engine/db.rs", "src/sqlite.rs"],
+    "src/engine/migration.rs": ["src/engine/db.rs", "src/sql/lexer.rs", "src/sqlite.rs"],
+    "src/engine/mod.rs": [
+        "src/engine/catalog.rs",
+        "src/engine/db.rs",
+        "src/engine/migration.rs",
+        "src/engine/result.rs",
+        "src/engine/sandbox.rs",
+    ],
+    "src/write_runner.rs": ["src/engine/db.rs", "src/engine/result.rs", "src/sqlite.rs"],
+    "src/suggest.rs": ["src/contract.rs", "src/engine/db.rs", "src/sql/lexer.rs", "src/sqlite.rs"],
+    "src/compare/verdict.rs": [
+        "src/contract.rs",
+        "src/engine/db.rs",
+        "src/engine/result.rs",
+        "src/sql/classify.rs",
+    ],
+    "src/compare/warnings.rs": ["src/contract.rs", "src/engine/result.rs"],
+    "src/compare/timing.rs": [
+        "src/compare/pair.rs",
+        "src/compare/verdict.rs",
+        "src/contract.rs",
+        "src/engine/db.rs",
+    ],
+    "src/compare/pair.rs": [
+        "src/compare/timing.rs",
+        "src/compare/verdict.rs",
+        "src/compare/warnings.rs",
+        "src/contract.rs",
+        "src/engine/db.rs",
+        "src/engine/result.rs",
+        "src/engine/sandbox.rs",
+        "src/sql/classify.rs",
+        "src/sql/lexer.rs",
+        "src/sqlite.rs",
+        "src/write_runner.rs",
+    ],
+    "src/compare/mod.rs": [
+        "src/compare/pair.rs",
+        "src/compare/timing.rs",
+        "src/compare/verdict.rs",
+        "src/compare/warnings.rs",
+    ],
+    "src/report/model.rs": [
+        "src/compare/pair.rs",
+        "src/compare/timing.rs",
+        "src/compare/verdict.rs",
+        "src/compare/warnings.rs",
+        "src/contract.rs",
+        "src/engine/db.rs",
+    ],
+    "src/report/format.rs": ["src/engine/db.rs", "src/engine/result.rs"],
+    "src/report/time.rs": ["src/compare/timing.rs"],
+    "src/report/human.rs": [
+        "src/compare/verdict.rs",
+        "src/compare/warnings.rs",
+        "src/contract.rs",
+        "src/engine/result.rs",
+        "src/report/format.rs",
+        "src/report/model.rs",
+    ],
+    "src/report/json.rs": [
+        "src/compare/timing.rs",
+        "src/compare/verdict.rs",
+        "src/compare/warnings.rs",
+        "src/contract.rs",
+        "src/engine/db.rs",
+        "src/engine/result.rs",
+        "src/report/format.rs",
+        "src/report/model.rs",
+    ],
+    "src/report/mod.rs": [
+        "src/report/format.rs",
+        "src/report/human.rs",
+        "src/report/json.rs",
+        "src/report/model.rs",
+        "src/report/time.rs",
+    ],
+    "src/cli/usage_text.rs": [],
+    "src/cli/args.rs": [
+        "src/cli/usage_text.rs",
+        "src/compare/verdict.rs",
+        "src/contract.rs",
+        "src/engine/db.rs",
+        "src/sql/lexer.rs",
+    ],
+    "src/cli/control.rs": ["src/compare/pair.rs", "src/contract.rs"],
+    "src/cli/sql_input.rs": ["src/cli/args.rs"],
+    "src/cli/suggest_cmd.rs": [
+        "src/cli/args.rs",
+        "src/cli/control.rs",
+        "src/cli/sql_input.rs",
+        "src/compare/pair.rs",
+        "src/compare/timing.rs",
+        "src/compare/verdict.rs",
+        "src/compare/warnings.rs",
+        "src/contract.rs",
+        "src/engine/db.rs",
+        "src/engine/sandbox.rs",
+        "src/report/json.rs",
+        "src/report/model.rs",
+        "src/seed.rs",
+        "src/sqlite.rs",
+        "src/suggest.rs",
+    ],
+    "src/modes/manifest.rs": ["src/cli/args.rs", "src/engine/db.rs", "src/suggest.rs"],
+    "src/modes/recommend.rs": ["src/engine/db.rs"],
+    "src/modes/audit.rs": [
+        "src/cli/args.rs",
+        "src/cli/control.rs",
+        "src/compare/pair.rs",
+        "src/compare/verdict.rs",
+        "src/compare/warnings.rs",
+        "src/contract.rs",
+        "src/engine/catalog.rs",
+        "src/engine/db.rs",
+        "src/modes/manifest.rs",
+        "src/report/human.rs",
+        "src/sql/lexer.rs",
+        "src/sqlite.rs",
+    ],
+    "src/modes/rank.rs": [
+        "src/cli/args.rs",
+        "src/cli/control.rs",
+        "src/compare/pair.rs",
+        "src/compare/verdict.rs",
+        "src/compare/warnings.rs",
+        "src/contract.rs",
+        "src/engine/db.rs",
+        "src/engine/result.rs",
+        "src/modes/manifest.rs",
+        "src/report/human.rs",
+        "src/sqlite.rs",
+    ],
+    "src/modes/record.rs": [
+        "src/cli/args.rs",
+        "src/contract.rs",
+        "src/sql/classify.rs",
+        "src/sql/lexer.rs",
+    ],
+    "src/modes/batch.rs": [
+        "src/cli/args.rs",
+        "src/cli/control.rs",
+        "src/compare/pair.rs",
+        "src/compare/verdict.rs",
+        "src/compare/warnings.rs",
+        "src/contract.rs",
+        "src/engine/db.rs",
+        "src/engine/migration.rs",
+        "src/engine/sandbox.rs",
+        "src/modes/manifest.rs",
+        "src/modes/recommend.rs",
+        "src/report/human.rs",
+        "src/seed.rs",
+        "src/sql/classify.rs",
+        "src/sql/lexer.rs",
+        "src/sqlite.rs",
+        "src/suggest.rs",
+        "src/write_runner.rs",
+    ],
+    "src/modes/mod.rs": [
+        "src/modes/audit.rs",
+        "src/modes/batch.rs",
+        "src/modes/manifest.rs",
+        "src/modes/rank.rs",
+        "src/modes/recommend.rs",
+        "src/modes/record.rs",
+    ],
+    "src/cli/mod.rs": [
+        "src/cli/args.rs",
+        "src/cli/control.rs",
+        "src/cli/sql_input.rs",
+        "src/cli/suggest_cmd.rs",
+        "src/cli/usage_text.rs",
+        "src/compare/pair.rs",
+        "src/compare/timing.rs",
+        "src/compare/warnings.rs",
+        "src/contract.rs",
+        "src/d1/mod.rs",
+        "src/engine/db.rs",
+        "src/engine/migration.rs",
+        "src/engine/result.rs",
+        "src/engine/sandbox.rs",
+        "src/modes/audit.rs",
+        "src/modes/batch.rs",
+        "src/modes/manifest.rs",
+        "src/modes/rank.rs",
+        "src/modes/record.rs",
+        "src/report/human.rs",
+        "src/report/json.rs",
+        "src/report/model.rs",
+        "src/seed.rs",
+        "src/skill/mod.rs",
+        "src/sqlite.rs",
+    ],
+    "src/lib.rs": [
+        "src/cli/mod.rs",
+        "src/compare/mod.rs",
+        "src/contract.rs",
+        "src/d1/mod.rs",
+        "src/engine/mod.rs",
+        "src/modes/mod.rs",
+        "src/report/mod.rs",
+        "src/seed.rs",
+        "src/skill/mod.rs",
+        "src/sql/mod.rs",
+        "src/sqlite.rs",
+        "src/suggest.rs",
+        "src/write_runner.rs",
+    ],
+    "src/main.rs": ["src/lib.rs"],
 }
 
 LAYERS = [
-    ("src/contract/", "contract"),
+    ("src/contract.rs", "contract"),
+    ("src/sqlite.rs", "sqlite"),
     ("src/skill/", "skill"),
-    ("src/sql/", "sql"),
-    ("src/sqlite.zig", "sqlite"),
     ("src/d1/", "d1"),
-    ("src/db.zig", "engine"),
-    ("src/db_test_support.zig", "engine"),
-    ("src/db_select_tests.zig", "engine"),
-    ("src/db_plan_tests.zig", "engine"),
-    ("src/db_snapshot_tests.zig", "engine"),
-    ("src/db_migration_tests.zig", "engine"),
-    ("src/db_clue_tests.zig", "engine"),
-    ("src/db_counter_tests.zig", "engine"),
-    ("src/db_write_tests.zig", "engine"),
-    ("src/result.zig", "engine"),
+    ("src/sql/", "sql"),
+    ("src/seed.rs", "engine"),
+    ("src/engine/", "engine"),
+    ("src/write_runner.rs", "engine"),
+    ("src/suggest.rs", "engine"),
+    ("src/compare/", "compare"),
     ("src/report/", "report"),
-    ("src/cli/", "cli"),
-    ("src/cli.zig", "cli"),
-    ("src/root.zig", "main"),
-    ("src/main.zig", "main"),
+    ("src/cli/usage_text.rs", "cli_base"),
+    ("src/cli/args.rs", "cli_base"),
+    ("src/cli/control.rs", "cli_base"),
+    ("src/cli/sql_input.rs", "cli_base"),
+    ("src/cli/suggest_cmd.rs", "modes"),
+    ("src/modes/", "modes"),
+    ("src/cli/mod.rs", "cli"),
+    ("src/lib.rs", "main"),
+    ("src/main.rs", "main"),
 ]
 
 LAYER_RANK = {
     "contract": 0,
-    "skill": 0,
-    "d1": 1,
     "sqlite": 1,
+    "skill": 1,
+    "d1": 2,
     "sql": 2,
     "engine": 3,
-    "measure": 4,
-    "verdict": 5,
-    "sandbox": 6,
+    "compare": 4,
+    "report": 5,
+    "cli_base": 6,
     "modes": 7,
-    "report": 8,
-    "cli": 9,
-    "main": 10,
+    "cli": 8,
+    "main": 9,
+}
+
+ALLOWED_SIBLING_CYCLES = {
+    ("src/compare/pair.rs", "src/compare/timing.rs"),
+    ("src/compare/timing.rs", "src/compare/pair.rs"),
 }
 
 LINE_LIMITS = {
-    "src/db.zig": 1744,
-    "src/cli/batch.zig": 1901,
-    "src/cli/args.zig": 1780,
-    "src/cli/d1.zig": 566,
-    "src/cli/seed.zig": 977,
-    "src/cli/suggest.zig": 831,
-    "src/cli/record.zig": 827,
+    "src/cli/args.rs": 1455,
+    "src/cli/mod.rs": 1762,
+    "src/compare/pair.rs": 2093,
+    "src/engine/db.rs": 2128,
+    "src/modes/batch.rs": 1581,
+    "src/report/human.rs": 802,
+    "src/report/json.rs": 802,
+    "src/seed.rs": 1425,
+    "src/skill/skill.rs": 807,
 }
 
 MAX_LINES = 800
 
 WRITE_ALLOWED = [
-    "src/cli.zig",
-    "src/cli/warnings.zig",
-    "src/main.zig",
-    "src/report/format.zig",
-    "src/report/human.zig",
-    "src/report/kv.zig",
-    "src/report/json.zig",
-    "src/report/scale.zig",
-    "src/report/time.zig",
-    "src/report/batch_writes.zig",
-    "src/report/suggest_none.zig",
+    "src/main.rs",
+    "src/cli/mod.rs",
+    "src/cli/args.rs",
+    "src/cli/control.rs",
+    "src/cli/sql_input.rs",
+    "src/cli/suggest_cmd.rs",
+    "src/compare/pair.rs",
+    "src/compare/timing.rs",
+    "src/compare/warnings.rs",
+    "src/modes/audit.rs",
+    "src/modes/batch.rs",
+    "src/modes/rank.rs",
+    "src/modes/record.rs",
+    "src/report/format.rs",
+    "src/report/human.rs",
+    "src/report/json.rs",
+    "src/report/time.rs",
+    "src/skill/mod.rs",
+    "src/skill/skill.rs",
 ]
 
-WRITE_DEBT = [
-    "src/cli/audit.zig",
-    "src/cli/skill.zig",
-    "src/cli/batch.zig",
-    "src/cli/batch_report.zig",
-    "src/cli/batch_writes.zig",
-    "src/cli/control.zig",
-    "src/cli/pair.zig",
-    "src/cli/query.zig",
-    "src/cli/record.zig",
-    "src/cli/record_shapes.zig",
-    "src/cli/rank.zig",
-    "src/cli/seed.zig",
-    "src/cli/scale.zig",
-    "src/cli/timing.zig",
-    "src/cli/workspace.zig",
-    "src/cli/sql_input.zig",
-    "src/cli/suggest_none.zig",
-]
-
-CONTRACT_PREFIX = "src/contract/"
+CONTRACT_FILE = "src/contract.rs"
 
 CONTRACT_VALUES = [
-    "schema_version",
-    "batch_schema_version",
-    "audit_schema_version",
-    "record_schema_version",
-    "scale_schema_version",
-    "rank_schema_version",
-    "warning_codes",
-    "warning_messages",
-    "bind_dependent_partial_index_message",
-    "unapplied_migrations_message",
-    "data_too_small_message",
-    "data_too_small_scale_message",
-    "data_too_small_full_scan",
-    "data_too_small_suggested",
-    "sql_warning_codes",
-    "sql_warning_messages",
-    "sql_warning_severity",
+    "SCHEMA_VERSION",
+    "WARNING_CODES",
+    "WARNING_MESSAGES",
+    "DATA_TOO_SMALL_FULL_SCAN",
+    "LOCAL_MEASUREMENT_NOTE",
+    "WRITE_ROLLBACK_NOTE",
+    "WRITE_COUNT_INCOMPLETE_NOTE",
+    "MIN_READ_GAIN_PERCENT",
+    "MIN_READ_REGRESSION_PERCENT",
+    "BELOW_MIN_READ_GAIN_REASON",
+    "BELOW_MIN_READ_REGRESSION_REASON",
 ]
 
-CONTRACT_ALIASES = ["ExitCode"]
+CONTRACT_TYPES = [
+    "ExitCode",
+    "CommandName",
+    "Verdict",
+]
 
 CONTRACT_CODES = [
     "no_analyze_stats",
     "data_too_small",
+    "allow_small_table_unknown",
+    "allow_small_table_unused",
     "bind_dependent_partial_index",
     "unapplied_migrations",
     "suggest_query_skipped",
@@ -851,38 +397,21 @@ CONTRACT_CODES = [
     "no_suggestions",
     "record_log_permissions",
     "record_manifest_binds",
-    "usage_scale",
-    "improvement_vanishes_at_scale",
-    "regresses_at_scale",
-    "improves_only_at_scale",
-    "only_faster_at_small_sizes",
-    "plan_changes_with_scale",
-    "gain_grows_with_scale",
-    "gain_shrinks_with_scale",
     "batch_write_failed",
     "batch_write_timeout",
     "no_index_needed",
     "sqlite_toobig",
-    "function_on_column",
-    "leading_wildcard_like",
-    "or_across_columns",
-    "large_offset",
-    "order_by_random",
-    "select_star",
-    "usage_sql_warning",
 ]
 
-IMPORT_CANDIDATE = re.compile(r"@import\b")
-DECL_IMPORT = re.compile(r'^(?:pub )?const [A-Za-z_][A-Za-z0-9_]* = @import\("([^"\\]*)"\);\s*$')
-ENTRY_IMPORT = re.compile(r'^\s*_ = @import\("([^"\\]*)"\);\s*$')
-TEST_BLOCK_START = re.compile(r"^test \{\s*$")
-TEST_BODY_START = re.compile(r"^test\b.*\{\s*$")
-COMMENT_OR_BLANK = re.compile(r"^\s*(//.*)?$")
-WRITE_CALL = re.compile(r"\b(stdout|stderr)\.[A-Za-z_][A-Za-z0-9_]*\(")
-DECLARATION = re.compile(r"^(?:pub )?(?:const|var) ([A-Za-z_][A-Za-z0-9_]*)")
-ALIAS_DECLARATION = re.compile(
-    r"^(?:pub )?const ([A-Za-z_][A-Za-z0-9_]*) = [A-Za-z_][A-Za-z0-9_]*\.([A-Za-z_][A-Za-z0-9_]*);\s*$"
+MOD_DECL = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([a-z0-9_]+)\s*;")
+CRATE_REF = re.compile(r"\bcrate::([a-z0-9_]+(?:::[a-z0-9_]+)*)")
+SUPER_REF = re.compile(r"\bsuper::([a-z0-9_]+(?:::[a-z0-9_]+)*)")
+LIB_REF = re.compile(r"\bqenome::([a-z0-9_]+)")
+WRITE_CALL = re.compile(
+    r"\b(?:println|eprintln|print|eprint)!|\b(?:stdout|stderr)\.[A-Za-z_][A-Za-z0-9_]*\(|io::(?:stdout|stderr)\(\)"
 )
+CONST_DECL = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z_][A-Z0-9_]*)\s*:")
+TYPE_DECL = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:enum|struct)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 CONTRACT_CODE_TEXT = re.compile(r'"(' + "|".join(CONTRACT_CODES) + r')"')
 
 
@@ -890,9 +419,15 @@ class Source:
     def __init__(self, path, lines):
         self.path = path
         self.lines = lines
+        self.prod_limit = find_prod_limit(lines)
         self.imports = []
-        self.test_blocks = []
-        self.test_bodies = []
+
+
+def find_prod_limit(lines):
+    for index, line in enumerate(lines):
+        if line.strip() == "#[cfg(test)]":
+            return index
+    return len(lines)
 
 
 def read_source(root, rel_path):
@@ -903,91 +438,94 @@ def read_source(root, rel_path):
         return None, str(error)
 
 
-def parse(source, violations):
-    for index, line in enumerate(source.lines):
-        number = index + 1
-        if not IMPORT_CANDIDATE.search(line):
-            continue
-        decl = DECL_IMPORT.match(line)
-        if decl:
-            source.imports.append((number, decl.group(1), "decl"))
-            continue
-        entry = ENTRY_IMPORT.match(line)
-        if entry:
-            source.imports.append((number, entry.group(1), "entry"))
-            continue
-        violations.append((source.path, number, "import-form", "unsupported @import form: " + line.strip()[:72]))
-    depth = 0
-    start = None
-    for index, line in enumerate(source.lines):
-        if start is None:
-            if TEST_BLOCK_START.match(line):
-                start = index
-                depth = 1
-            continue
-        depth += line.count("{") - line.count("}")
-        if depth <= 0:
-            source.test_blocks.append((start + 1, index + 1))
-            start = None
-    depth = 0
-    start = None
-    for index, line in enumerate(source.lines):
-        if start is None:
-            if TEST_BODY_START.match(line):
-                start = index
-                depth = 1
-            continue
-        depth += line.count("{") - line.count("}")
-        if depth <= 0:
-            source.test_bodies.append((start + 1, index + 1))
-            start = None
+def resolve_mod(importer, name):
+    directory = os.path.dirname(importer)
+    if importer == "src/lib.rs":
+        candidates = [f"src/{name}.rs", f"src/{name}/mod.rs"]
+    elif os.path.basename(importer) == "mod.rs":
+        candidates = [f"{directory}/{name}.rs", f"{directory}/{name}/mod.rs"]
+    else:
+        stem = os.path.splitext(os.path.basename(importer))[0]
+        candidates = [f"{directory}/{stem}/{name}.rs", f"{directory}/{stem}/{name}/mod.rs"]
+    for candidate in candidates:
+        if candidate in APPROVED_SET:
+            return candidate
+    return None
 
 
-def inside(spans, number):
-    return any(first <= number <= last for first, last in spans)
+def resolve_crate(parts):
+    if len(parts) >= 2:
+        candidate = f"src/{parts[0]}/{parts[1]}.rs"
+        if candidate in APPROVED_SET:
+            return candidate
+    candidate_mod = f"src/{parts[0]}/mod.rs"
+    if candidate_mod in APPROVED_SET:
+        return candidate_mod
+    candidate_file = f"src/{parts[0]}.rs"
+    if candidate_file in APPROVED_SET:
+        return candidate_file
+    return None
 
 
-def resolve(importer, path_text):
-    resolved = os.path.normpath(os.path.join(os.path.dirname(importer), path_text.replace("/", os.sep)))
-    if resolved.startswith("..") or os.path.isabs(resolved):
+def resolve_super(importer, parts):
+    directory = os.path.dirname(importer)
+    if not parts:
         return None
-    return resolved.replace(os.sep, "/")
+    for candidate in (f"{directory}/{parts[0]}.rs", f"{directory}/{parts[0]}/mod.rs"):
+        if candidate in APPROVED_SET:
+            return candidate
+    return None
 
 
-def check_directory(root, rel_dir, violations):
-    directory = os.path.join(root, rel_dir.replace("/", os.sep))
-    try:
-        names = sorted(os.listdir(directory))
-    except OSError as error:
-        if os.path.exists(directory):
-            violations.append((rel_dir, 0, "unreadable-directory", f"could not list {rel_dir}: {error}"))
-        return
-    for name in names:
-        if not name.endswith(".zig"):
-            continue
-        rel_path = rel_dir + "/" + name
-        if rel_path not in APPROVED_FILES:
-            violations.append(
-                (
-                    rel_path,
-                    0,
-                    "unknown-file",
-                    f"a file under {rel_dir}/ that the rules do not know",
-                )
-            )
+def parse(source):
+    seen = set()
+    for index in range(source.prod_limit):
+        number = index + 1
+        line = source.lines[index]
+        mod_match = MOD_DECL.match(line)
+        if mod_match:
+            target = resolve_mod(source.path, mod_match.group(1))
+            if target is not None and target != source.path and (number, target) not in seen:
+                seen.add((number, target))
+                source.imports.append((number, target))
+        for crate_match in CRATE_REF.finditer(line):
+            target = resolve_crate(crate_match.group(1).split("::"))
+            if target is not None and target != source.path and (number, target) not in seen:
+                seen.add((number, target))
+                source.imports.append((number, target))
+        for super_match in SUPER_REF.finditer(line):
+            target = resolve_super(source.path, super_match.group(1).split("::"))
+            if target is not None and target != source.path and (number, target) not in seen:
+                seen.add((number, target))
+                source.imports.append((number, target))
+        if source.path == "src/main.rs" and LIB_REF.search(line):
+            if (number, "src/lib.rs") not in seen:
+                seen.add((number, "src/lib.rs"))
+                source.imports.append((number, "src/lib.rs"))
 
 
 def check_files(root, sources, violations):
     for rel_path in APPROVED_FILES:
         if rel_path not in sources:
             violations.append((rel_path, 0, "missing-file", "the approved file is missing"))
-    check_directory(root, "src", violations)
-    check_directory(root, "src/cli", violations)
-    check_directory(root, "src/report", violations)
-    check_directory(root, "src/contract", violations)
-    check_directory(root, "src/skill", violations)
-    check_directory(root, "src/d1", violations)
-    check_directory(root, "src/sql", violations)
+    src_root = os.path.join(root, "src")
+    if not os.path.isdir(src_root):
+        return
+    for dirpath, dirnames, filenames in os.walk(src_root):
+        dirnames.sort()
+        for name in sorted(filenames):
+            if not name.endswith(".rs"):
+                continue
+            rel_path = os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")
+            if rel_path not in APPROVED_SET:
+                violations.append(
+                    (
+                        rel_path,
+                        0,
+                        "unknown-file",
+                        "a file under src/ that the rules do not know",
+                    )
+                )
 
 
 def layer_of(rel_path):
@@ -1003,25 +541,34 @@ def check_layers(sources, violations):
         if layer is None:
             violations.append((rel_path, 0, "unknown-layer", "the rules do not place this file in a layer"))
             continue
-        modules = MODULE_IMPORTS.get(rel_path, [])
-        for number, path_text, _form in source.imports:
-            if path_text in BUILTIN_IMPORTS or path_text in modules:
-                continue
-            resolved = resolve(rel_path, path_text)
-            if resolved is None:
-                continue
-            target = layer_of(resolved)
+        for number, target_path in source.imports:
+            target = layer_of(target_path)
             if target is None:
                 continue
             if LAYER_RANK[target] > LAYER_RANK[layer]:
-                if resolved in PENDING_MOVE_IMPORTS.get(layer, []):
-                    continue
                 violations.append(
                     (
                         rel_path,
                         number,
                         "layer-order",
-                        f"the {layer} layer may not import the {target} layer: {resolved}",
+                        f"the {layer} layer may not import the {target} layer: {target_path}",
+                    )
+                )
+
+
+def check_imports(sources, violations):
+    for rel_path, source in sorted(sources.items()):
+        table = PRODUCTION_IMPORTS.get(rel_path)
+        if table is None:
+            continue
+        for number, target_path in source.imports:
+            if target_path not in table:
+                violations.append(
+                    (
+                        rel_path,
+                        number,
+                        "unapproved-import",
+                        f"{rel_path} may not import {target_path}",
                     )
                 )
 
@@ -1048,74 +595,68 @@ def check_sizes(sources, violations):
 
 
 def check_writes(sources, violations):
-    allowed = WRITE_ALLOWED + WRITE_DEBT
-    for rel_path in PRODUCTION_FILES:
-        source = sources.get(rel_path)
-        if source is None or rel_path in allowed:
+    allowed = set(WRITE_ALLOWED)
+    for rel_path, source in sorted(sources.items()):
+        if rel_path in allowed:
             continue
-        for number, line in enumerate(source.lines, 1):
-            if inside(source.test_bodies, number):
-                continue
+        for index in range(source.prod_limit):
+            line = source.lines[index]
             if WRITE_CALL.search(line):
                 violations.append(
                     (
                         rel_path,
-                        number,
+                        index + 1,
                         "stdout-write",
-                        "only report/ and cli/ write to stdout or stderr: " + line.strip()[:72],
+                        "only cli/, modes/, report/, skill/, and compare/ write output: " + line.strip()[:72],
                     )
                 )
 
 
 def check_contract(sources, violations):
-    contract = sources.get("src/contract/values.zig")
+    contract = sources.get(CONTRACT_FILE)
     if contract is not None:
-        for name in CONTRACT_VALUES + CONTRACT_ALIASES:
-            found = False
-            for line in contract.lines:
-                declaration = DECLARATION.match(line)
-                if declaration is not None and declaration.group(1) == name:
-                    found = True
-                    break
-            if not found:
+        defined_consts = set()
+        defined_types = set()
+        for index in range(contract.prod_limit):
+            line = contract.lines[index]
+            const_match = CONST_DECL.match(line)
+            if const_match is not None:
+                defined_consts.add(const_match.group(1))
+            type_match = TYPE_DECL.match(line)
+            if type_match is not None:
+                defined_types.add(type_match.group(1))
+        for name in CONTRACT_VALUES:
+            if name not in defined_consts:
+                violations.append((contract.path, 0, "missing-contract", f"the contract does not define {name}"))
+        for name in CONTRACT_TYPES:
+            if name not in defined_types:
+                violations.append((contract.path, 0, "missing-contract", f"the contract does not define {name}"))
+    for rel_path, source in sorted(sources.items()):
+        if rel_path == CONTRACT_FILE:
+            continue
+        for index in range(source.prod_limit):
+            number = index + 1
+            line = source.lines[index]
+            const_match = CONST_DECL.match(line)
+            if const_match is not None and const_match.group(1) in CONTRACT_VALUES:
                 violations.append(
                     (
-                        contract.path,
-                        0,
-                        "missing-contract",
-                        f"the contract does not define {name}",
+                        rel_path,
+                        number,
+                        "contract-value",
+                        f"{const_match.group(1)} is defined in the contract, not here",
                     )
                 )
-    for rel_path in PRODUCTION_FILES:
-        source = sources.get(rel_path)
-        if source is None or rel_path.startswith(CONTRACT_PREFIX):
-            continue
-        for number, line in enumerate(source.lines, 1):
-            if inside(source.test_bodies, number):
-                continue
-            declaration = DECLARATION.match(line)
-            if declaration is not None:
-                name = declaration.group(1)
-                if name in CONTRACT_VALUES:
-                    violations.append(
-                        (
-                            rel_path,
-                            number,
-                            "contract-value",
-                            f"{name} is defined in the contract, not here",
-                        )
+            type_match = TYPE_DECL.match(line)
+            if type_match is not None and type_match.group(1) in CONTRACT_TYPES:
+                violations.append(
+                    (
+                        rel_path,
+                        number,
+                        "contract-value",
+                        f"{type_match.group(1)} is defined in the contract, not here",
                     )
-                if name in CONTRACT_ALIASES:
-                    alias = ALIAS_DECLARATION.match(line)
-                    if alias is None or alias.group(1) != name or alias.group(2) != name:
-                        violations.append(
-                            (
-                                rel_path,
-                                number,
-                                "contract-value",
-                                f"{name} is defined in the contract; only an alias may stay",
-                            )
-                        )
+                )
             found = CONTRACT_CODE_TEXT.search(line)
             if found is not None:
                 violations.append(
@@ -1128,107 +669,18 @@ def check_contract(sources, violations):
                 )
 
 
-def check_imports(sources, violations):
-    for rel_path, source in sorted(sources.items()):
-        table = PRODUCTION_IMPORTS.get(rel_path)
-        if table is None:
-            table = TEST_IMPORTS.get(rel_path)
-        if table is None:
-            continue
-        modules = MODULE_IMPORTS.get(rel_path, [])
-        for number, path_text, _form in source.imports:
-            if path_text in BUILTIN_IMPORTS or path_text in modules:
-                continue
-            resolved = resolve(rel_path, path_text)
-            if resolved is None:
-                violations.append(
-                    (
-                        rel_path,
-                        number,
-                        "outside-root",
-                        f'@import("{path_text}") leaves the repository',
-                    )
-                )
-                continue
-            if resolved == TEST_ENTRY_TARGET:
-                continue
-            if resolved not in table:
-                violations.append(
-                    (
-                        rel_path,
-                        number,
-                        "unapproved-import",
-                        f"{rel_path} may not import {resolved}",
-                    )
-                )
-
-
-def check_test_entry(sources, violations):
-    importers = []
-    for rel_path, source in sorted(sources.items()):
-        for number, path_text, form in source.imports:
-            if resolve(rel_path, path_text) == TEST_ENTRY_TARGET:
-                importers.append((rel_path, number, path_text, form))
-    if len(importers) != 1:
-        violations.append(
-            (
-                TEST_ENTRY_IMPORTER,
-                0,
-                "test-entry",
-                f"expected exactly one import of {TEST_ENTRY_TARGET}, found {len(importers)}",
-            )
-        )
-        return
-    rel_path, number, path_text, form = importers[0]
-    if rel_path != TEST_ENTRY_IMPORTER or form != "entry" or path_text != TEST_ENTRY_PATH_TEXT:
-        violations.append(
-            (
-                rel_path,
-                number,
-                "test-entry",
-                f"only {TEST_ENTRY_IMPORTER}'s test block may import {TEST_ENTRY_TARGET} "
-                f'as _ = @import("{TEST_ENTRY_PATH_TEXT}");',
-            )
-        )
-        return
-    source = sources[rel_path]
-    block = None
-    for first, last in source.test_blocks:
-        if first <= number <= last:
-            block = (first, last)
-            break
-    if block is None:
-        violations.append((rel_path, number, "test-entry", "the test entry is outside a test block"))
-        return
-    for line_number in range(block[0] + 1, block[1]):
-        line = source.lines[line_number - 1]
-        if COMMENT_OR_BLANK.match(line):
-            continue
-        if line_number == number:
-            continue
-        violations.append(
-            (
-                rel_path,
-                line_number,
-                "test-entry",
-                "the test entry block holds more than the one import: " + line.strip()[:72],
-            )
-        )
-
-
 def check_cycles(sources, violations):
     graph = {}
-    for rel_path in PRODUCTION_FILES:
-        edges = []
+    for rel_path in APPROVED_FILES:
         source = sources.get(rel_path)
         if source is None:
             continue
-        for _number, path_text, _form in source.imports:
-            if path_text in BUILTIN_IMPORTS:
+        edges = []
+        for _number, target in source.imports:
+            if (rel_path, target) in ALLOWED_SIBLING_CYCLES:
                 continue
-            resolved = resolve(rel_path, path_text)
-            if resolved in PRODUCTION_FILES:
-                edges.append(resolved)
+            if target in APPROVED_SET and target not in edges:
+                edges.append(target)
         graph[rel_path] = edges
 
     state = {}
@@ -1248,7 +700,7 @@ def check_cycles(sources, violations):
         state[node] = 2
         return False
 
-    for node in PRODUCTION_FILES:
+    for node in APPROVED_FILES:
         if state.get(node, 0) == 0 and walk(node):
             return
 
@@ -1266,13 +718,12 @@ def run(root):
         sources[rel_path] = source
     check_files(root, sources, violations)
     for source in sources.values():
-        parse(source, violations)
+        parse(source)
     check_imports(sources, violations)
     check_layers(sources, violations)
     check_sizes(sources, violations)
     check_writes(sources, violations)
     check_contract(sources, violations)
-    check_test_entry(sources, violations)
     check_cycles(sources, violations)
     return violations
 

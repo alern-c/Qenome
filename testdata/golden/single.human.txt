@@ -7,6 +7,8 @@ Summary
   time          not measured (0 rounds; reference only)
   db size       +2,170,880 bytes (+2.07 MiB; the whole database file, not the
                 index alone)
+  note          Measured on a local sandbox copy; this does not guarantee
+                production D1 latency or billing.
 
 Baseline vs variant           baseline         variant          change
   rows read                    200,000             101        -199,899

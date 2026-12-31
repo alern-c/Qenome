@@ -14,6 +14,7 @@ DEFAULT_REPEAT = 3
 MAX_REPEAT = 100
 MINIMUM_CASES = 20
 DEFAULT_TIMEOUT = 600
+EXPECTED_SCHEMA_VERSION = 3
 
 CASE_KEYS = ("description", "args", "expect", "known_wrong", "timing")
 EXPECT_KEYS = (
@@ -28,32 +29,28 @@ EXPECT_KEYS = (
     "rows_written",
     "effect",
     "warnings",
-    "sql_warnings",
     "human",
     "batch",
     "suggest",
     "error",
     "writes",
     "rank",
-    "scale",
 )
 PLAN_KEYS = ("contains", "excludes")
 ROWS_KEYS = ("direction", "max_ratio")
 WARNING_KEYS = ("contains", "excludes")
-SQL_WARNING_PREDICATE_KEYS = ("code", "severity", "message", "line", "column", "plan_checked")
 HUMAN_KEYS = ("contains", "excludes")
 BATCH_KEYS = ("recommended", "counts")
-SUGGEST_KEYS = ("recommended", "leads_with")
+SUGGEST_KEYS = ("recommended", "leads_with", "index_needed")
 RANK_KEYS = ("likely_full_scans", "first", "note")
 ERROR_KEYS = ("code",)
 COUNT_KEYS = (
     "improved",
     "no_effect",
-    "needs_check",
+    "regressed",
     "mismatch",
-    "incomparable",
-    "timeout",
     "not_judged",
+    "timeout",
 )
 COUNTER_KEYS = (
     "rows_read",
@@ -64,20 +61,17 @@ COUNTER_KEYS = (
     "autoindex_rows",
 )
 RESULT_VALUES = ("match", "mismatch", "incomparable")
-VERDICT_VALUES = ("improved", "no-effect", "needs-check", "regressed", "not-judged")
+VERDICT_VALUES = ("improved", "no-effect", "regressed", "mismatch", "not-judged")
+MODES = ("compare", "write", "batch", "migration", "suggest", "rank")
 DIRECTIONS = ("decrease", "same", "increase")
 EFFECTS = ("faster", "slower", "no-difference", "insufficient-samples")
-GROWTH_CLASSES = ("constant", "sublinear", "linear", "superlinear", "mixed", "unknown")
-TREND_KEYS = ("baseline_rows_read", "variant_rows_read", "baseline_time", "variant_time")
-SCALE_KEYS = ("grows", "steps", "trend", "findings", "findings_exclude")
 HARNESS_OPTIONS = (
     "--format",
     "--db",
     "--d1",
-    "--batch",
+    "--manifest",
     "--write",
     "--index-sql",
-    "--migration",
     "--seed-data",
 )
 COMPARISON_KEYS = (
@@ -112,17 +106,18 @@ class Case:
         self.timing = timing
 
     def argv(self, binary, fmt="json"):
-        argv = [binary, "db.sqlite"]
-        if self.mode == "batch":
-            argv += ["--batch", "batch.json"]
-            if os.path.isfile(os.path.join(self.path, "migration.sql")):
-                argv += ["--migration", "migration.sql"]
+        if self.mode == "migration":
+            argv = [binary, "migration", "db.sqlite", "batch.json", "migration.sql"]
+        elif self.mode == "rank":
+            argv = [binary, "rank", "db.sqlite", "batch.json"]
+        elif self.mode == "batch":
+            argv = [binary, "compare", "db.sqlite", "--manifest", "batch.json"]
         elif self.mode == "write":
-            argv += ["--write", "write.sql", "--index-sql", "index.sql"]
+            argv = [binary, "compare", "db.sqlite", "--write", "write.sql", "--index-sql", "index.sql"]
         elif self.mode == "suggest":
-            argv += ["select.sql"]
+            argv = [binary, "suggest", "db.sqlite", "select.sql"]
         else:
-            argv += ["select.sql", "index.sql"]
+            argv = [binary, "compare", "db.sqlite", "select.sql", "index.sql"]
         if os.path.isfile(os.path.join(self.path, "seed.json")):
             argv += ["--seed-data", "seed.json"]
         argv += self.args
@@ -229,42 +224,6 @@ def check_warnings(name, value):
     return result
 
 
-def check_sql_warning(name, value):
-    require(isinstance(value, dict), name + " must be an object")
-    unknown_keys(name, value, SQL_WARNING_PREDICATE_KEYS)
-    matched = {}
-    for key in ("code", "severity", "message"):
-        if key in value:
-            require(isinstance(value[key], str) and bool(value[key]), name + "." + key + " must be a non-empty string")
-            matched[key] = value[key]
-    for key in ("line", "column"):
-        if key in value:
-            position = value[key]
-            if isinstance(position, bool) or not isinstance(position, int):
-                raise Unusable(name + "." + key + " must be a whole number")
-            matched[key] = position
-    if "plan_checked" in value:
-        require(isinstance(value["plan_checked"], bool), name + ".plan_checked must be true or false")
-        matched["plan_checked"] = value["plan_checked"]
-    require(matched, name + " needs a check")
-    return matched
-
-
-def check_sql_warnings(name, value):
-    require(isinstance(value, dict), name + " must be an object")
-    unknown_keys(name, value, WARNING_KEYS)
-    result = {}
-    for key in WARNING_KEYS:
-        if key in value:
-            raw = value[key]
-            require(isinstance(raw, list) and bool(raw), name + "." + key + " must be a non-empty array")
-            result[key] = [
-                check_sql_warning(name + "." + key + "[" + str(index) + "]", entry) for index, entry in enumerate(raw)
-            ]
-    require(result, name + " needs contains or excludes")
-    return result
-
-
 def check_human(name, value):
     require(isinstance(value, dict), name + " must be an object")
     unknown_keys(name, value, HUMAN_KEYS)
@@ -317,9 +276,13 @@ def check_suggest(name, value):
         if not isinstance(value["recommended"], bool):
             raise Unusable(name + ".recommended must be true or false")
         result["recommended"] = value["recommended"]
+    if "index_needed" in value:
+        if not isinstance(value["index_needed"], bool):
+            raise Unusable(name + ".index_needed must be true or false")
+        result["index_needed"] = value["index_needed"]
     if "leads_with" in value:
         result["leads_with"] = check_string_list(name + ".leads_with", value["leads_with"])
-    require(result, name + " needs recommended or leads_with")
+    require(result, name + " needs recommended, index_needed, or leads_with")
     return result
 
 
@@ -387,68 +350,6 @@ def check_writes(name, value):
     return result
 
 
-def whole_number(name, value):
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise Unusable(name + " must be a whole number")
-    return value
-
-
-def check_scale_step(name, value):
-    require(isinstance(value, dict), name + " must be an object")
-    comparison = {}
-    extra = {}
-    allowed = ("rows", "baseline_rows_read_at_most", "baseline_rows_read_at_least")
-    for key, item in value.items():
-        if key in COMPARISON_KEYS:
-            comparison[key] = item
-        elif key in allowed:
-            extra[key] = whole_number(name + "." + key, item)
-        else:
-            raise Unusable(name + ": unknown key(s): " + key)
-    result = check_comparison(name, comparison) if comparison else {}
-    result.update(extra)
-    require(result, name + " needs a check")
-    return result
-
-
-def check_growth_class(name, value):
-    require(isinstance(value, str), name + " must be a growth class")
-    require(value in GROWTH_CLASSES, name + " must be one of " + ", ".join(GROWTH_CLASSES))
-    return value
-
-
-def check_trend(name, value):
-    require(isinstance(value, dict) and bool(value), name + " must be a non-empty object")
-    unknown_keys(name, value, TREND_KEYS)
-    return {key: check_growth_class(name + "." + key, item) for key, item in value.items()}
-
-
-def check_codes(name, value):
-    require(isinstance(value, list) and bool(value), name + " must be a non-empty array")
-    for index, item in enumerate(value):
-        require(isinstance(item, str), name + "[" + str(index) + "] must be a string")
-    return list(value)
-
-
-def check_scale(name, value):
-    require(isinstance(value, dict), name + " must be an object")
-    unknown_keys(name, value, SCALE_KEYS)
-    steps = value.get("steps")
-    require(isinstance(steps, list) and bool(steps), name + ".steps must be a non-empty array")
-    checked = [check_scale_step(name + ".steps[" + str(index) + "]", step) for index, step in enumerate(steps)]
-    result: dict[str, object] = {"steps": checked}
-    if "grows" in value:
-        require(value["grows"] is True, name + ".grows must be true")
-        result["grows"] = True
-    if "trend" in value:
-        result["trend"] = check_trend(name + ".trend", value["trend"])
-    if "findings" in value:
-        result["findings"] = check_codes(name + ".findings", value["findings"])
-    if "findings_exclude" in value:
-        result["findings_exclude"] = check_codes(name + ".findings_exclude", value["findings_exclude"])
-    return result
-
-
 def load_expect(case_name, value):
     require(isinstance(value, dict), case_name + ": expect must be an object")
     unknown_keys(case_name + ": expect", value, EXPECT_KEYS)
@@ -471,8 +372,6 @@ def load_expect(case_name, value):
         result["effect"] = check_effect(case_name + ": expect.effect", value["effect"])
     if "human" in value:
         result["human"] = check_human(case_name + ": expect.human", value["human"])
-    if "sql_warnings" in value:
-        result["sql_warnings"] = check_sql_warnings(case_name + ": expect.sql_warnings", value["sql_warnings"])
     if "batch" in value:
         result["batch"] = check_batch(case_name + ": expect.batch", value["batch"])
     if "suggest" in value:
@@ -483,8 +382,6 @@ def load_expect(case_name, value):
         result["rank"] = check_rank(case_name + ": expect.rank", value["rank"])
     if "writes" in value:
         result["writes"] = check_writes(case_name + ": expect.writes", value["writes"])
-    if "scale" in value:
-        result["scale"] = check_scale(case_name + ": expect.scale", value["scale"])
     require(result, case_name + ": expect holds no check")
     return result
 
@@ -507,21 +404,24 @@ def option_value(args, name):
     return None
 
 
-def case_mode(case_dir, args):
+def case_mode(case_dir, expect):
     has_batch = os.path.isfile(os.path.join(case_dir, "batch.json"))
+    has_migration = os.path.isfile(os.path.join(case_dir, "migration.sql"))
     has_write = os.path.isfile(os.path.join(case_dir, "write.sql"))
     has_index = os.path.isfile(os.path.join(case_dir, "index.sql"))
     has_select = os.path.isfile(os.path.join(case_dir, "select.sql"))
-    suggest = has_option(args, "--suggest")
     if has_batch:
-        require(not has_write, "a batch case must not have write.sql")
-        require(not has_index, "a batch case must not have index.sql; the manifest names the candidates")
+        require(not has_write, "a manifest case must not have write.sql")
+        require(not has_index, "a manifest case must not have index.sql; the manifest names the candidates")
+        if has_migration:
+            return "migration"
+        if "rank" in expect:
+            return "rank"
         return "batch"
     if has_write:
         require(not has_select, "a write case must not have select.sql")
         return "write"
-    if suggest:
-        require(not has_index, "a --suggest case must not have index.sql")
+    if not has_index and has_select and ("suggest" in expect or "error" in expect):
         return "suggest"
     return "compare"
 
@@ -556,9 +456,7 @@ def load_case(root, name):
         require(timing in ("stable",), name + ': timing must be "stable"')
     for option in HARNESS_OPTIONS:
         require(not has_option(args, option), name + ": args must not hold " + option + "; the harness passes it")
-    mode = case_mode(case_dir, args)
-    if "sql_warnings" in expect and (mode != "compare" or has_option(args, "--scale")):
-        raise Unusable(name + ": expect.sql_warnings needs a plain compare case")
+    mode = case_mode(case_dir, expect)
     case = Case(name, case_dir, mode, list(args), expect, known_wrong, timing)
     check_files(case)
     return case
@@ -574,7 +472,7 @@ def check_files(case):
         require(os.path.isfile(os.path.join(directory, "select.sql")), case.name + ": there is no select.sql")
     if case.mode in ("compare", "write"):
         require(os.path.isfile(os.path.join(directory, "index.sql")), case.name + ": there is no index.sql")
-    if case.mode == "batch":
+    if case.mode in ("batch", "migration", "rank"):
         check_manifest(case)
     else:
         require(
@@ -582,7 +480,10 @@ def check_files(case):
             case.name + ": migration.sql needs batch.json",
         )
     if has_option(case.args, "--bind"):
-        require(case.mode != "batch", case.name + ": a batch case puts the binds in batch.json, not in args")
+        require(
+            case.mode not in ("batch", "migration", "rank"),
+            case.name + ": a manifest case puts the binds in batch.json, not in args",
+        )
     if case.timing is not None:
         require(case.mode == "compare", case.name + ': "timing": "stable" needs a single SELECT comparison')
         case.timing_runs()
@@ -597,7 +498,7 @@ def check_manifest(case):
     require(isinstance(manifest, dict), case.name + ": batch.json must hold one object")
     queries = manifest.get("queries")
     require(isinstance(queries, list) and bool(queries), case.name + ": batch.json needs a non-empty queries array")
-    has_migration = os.path.isfile(os.path.join(case.path, "migration.sql"))
+    has_migration = case.mode == "migration"
     candidates = manifest.get("candidates")
     for query in queries:
         require(isinstance(query, dict), case.name + ": every queries entry must be an object")
@@ -621,13 +522,12 @@ def check_manifest(case):
                 case.name + ": batch.json names a missing index file: " + index_sql,
             )
     if has_migration:
-        require(candidates is None or candidates == [], case.name + ": a --migration manifest must omit candidates")
-    elif not has_option(case.args, "--rank"):
-        require(candidates is not None, case.name + ": batch.json needs candidates without --migration")
+        require(candidates is None or candidates == [], case.name + ": a migration manifest must omit candidates")
+    elif case.mode != "rank":
+        require(candidates is not None, case.name + ": batch.json needs candidates without migration or rank")
     writes = manifest.get("writes")
     if writes is not None:
         require(isinstance(writes, list) and bool(writes), case.name + ": writes must be a non-empty array")
-        require(has_migration, case.name + ": a manifest with writes needs --migration")
         for write in writes:
             require(isinstance(write, dict), case.name + ": every writes entry must be an object")
             path = write.get("write")
@@ -662,9 +562,30 @@ def binary_path(root, override):
         require(os.path.isfile(path), "there is no binary at " + path)
         return path
     name = "qenome.exe" if os.name == "nt" else "qenome"
-    path = os.path.join(root, "zig-out", "bin", name)
-    require(os.path.isfile(path), "there is no built binary at " + path + "; run zig build first")
+    path = os.path.join(root, "target", "debug", name)
+    require(os.path.isfile(path), "there is no built binary at " + path + "; run cargo build first")
     return path
+
+
+def normalize_flat_entry(entry):
+    if isinstance(entry.get("comparison"), dict):
+        return entry["comparison"]
+    baseline_counters = {}
+    variant_counters = {}
+    if "baseline_rows_read" in entry and entry["baseline_rows_read"] is not None:
+        baseline_counters["rows_read"] = entry["baseline_rows_read"]
+    if "variant_rows_read" in entry and entry["variant_rows_read"] is not None:
+        variant_counters["rows_read"] = entry["variant_rows_read"]
+    if "baseline_rows_written" in entry and entry["baseline_rows_written"] is not None:
+        baseline_counters["rows_written"] = entry["baseline_rows_written"]
+    if "variant_rows_written" in entry and entry["variant_rows_written"] is not None:
+        variant_counters["rows_written"] = entry["variant_rows_written"]
+    return {
+        "result": entry.get("result"),
+        "verdict": entry.get("verdict"),
+        "baseline": {"counters": baseline_counters} if baseline_counters else None,
+        "variant": {"counters": variant_counters} if variant_counters else None,
+    }
 
 
 def observation_from(done):
@@ -677,7 +598,6 @@ def observation_from(done):
         "writes": [],
         "error": None,
         "rank": None,
-        "scale": None,
     }
     stdout = done.stdout.strip()
     if stdout:
@@ -687,30 +607,40 @@ def observation_from(done):
             raise Unusable("the report is not JSON: " + str(error)) from None
         if not isinstance(report, dict):
             raise Unusable("the report is not one JSON object")
+        if report.get("schema_version") != EXPECTED_SCHEMA_VERSION:
+            raise Unusable(
+                "the report schema_version is "
+                + json.dumps(report.get("schema_version"))
+                + ", expected "
+                + str(EXPECTED_SCHEMA_VERSION)
+            )
         observation["exit_code"] = report.get("exit_code")
-        if "rank_schema_version" in report:
+        command = report.get("command")
+        if command == "rank":
             observation["rank"] = report
-        elif "batch_schema_version" in report:
+        elif command == "suggest":
             observation["batch"] = report
             comparisons = []
-            for result in report.get("results") or []:
-                if isinstance(result, dict) and isinstance(result.get("comparison"), dict):
-                    comparisons.append(result["comparison"])
+            for candidate in report.get("candidates") or []:
+                if isinstance(candidate, dict) and isinstance(candidate.get("comparison"), dict):
+                    comparisons.append(candidate["comparison"])
+            observation["comparisons"] = comparisons
+            if len(comparisons) == 1:
+                observation["comparison"] = comparisons[0]
+        elif command == "migration" or (command == "compare" and "candidates" in report):
+            observation["batch"] = report
+            comparisons = []
+            for entry in report.get("results") or []:
+                if isinstance(entry, dict):
+                    comparisons.append(normalize_flat_entry(entry))
             observation["comparisons"] = comparisons
             if len(comparisons) == 1:
                 observation["comparison"] = comparisons[0]
             writes = []
             for entry in report.get("writes") or []:
-                if isinstance(entry, dict) and isinstance(entry.get("comparison"), dict):
-                    writes.append(entry["comparison"])
+                if isinstance(entry, dict):
+                    writes.append(normalize_flat_entry(entry))
             observation["writes"] = writes
-        elif "scale_schema_version" in report:
-            observation["scale"] = report
-            comparisons = []
-            for step in report.get("steps") or []:
-                if isinstance(step, dict) and isinstance(step.get("comparison"), dict):
-                    comparisons.append(step["comparison"])
-            observation["comparisons"] = comparisons
         else:
             observation["comparison"] = report
             observation["comparisons"] = [report]
@@ -729,7 +659,7 @@ def observation_from(done):
 
 def fail_messages(expect, observation):
     failures = []
-    if [key for key in COMPARISON_KEYS if key in expect] or "sql_warnings" in expect:
+    if [key for key in COMPARISON_KEYS if key in expect]:
         comparison = observation["comparison"]
         if comparison is None:
             if not observation["comparisons"]:
@@ -756,8 +686,6 @@ def fail_messages(expect, observation):
         failures += error_failures(expect["error"], observation["error"])
     if "rank" in expect:
         failures += rank_failures(expect["rank"], observation["rank"])
-    if "scale" in expect:
-        failures += scale_failures(expect["scale"], observation.get("scale"))
     return failures
 
 
@@ -783,86 +711,6 @@ def rank_failures(spec, report):
     return failures
 
 
-def baseline_rows_read(comparison):
-    if not isinstance(comparison, dict):
-        return None
-    baseline = comparison.get("baseline")
-    if not isinstance(baseline, dict):
-        return None
-    counters = baseline.get("counters")
-    if not isinstance(counters, dict):
-        return None
-    return counters.get("rows_read")
-
-
-def scale_failures(spec, report):
-    if not isinstance(report, dict):
-        return ["there is no scale report"]
-    steps = report.get("steps")
-    if not isinstance(steps, list):
-        return ["the scale report has no steps"]
-    wanted = spec["steps"]
-    if len(steps) != len(wanted):
-        return ["the scale report has " + str(len(steps)) + " steps, expected " + str(len(wanted))]
-    failures = []
-    baselines = []
-    for index, (expect, step) in enumerate(zip(wanted, steps)):
-        prefix = "steps[" + str(index) + "]"
-        if not isinstance(step, dict):
-            failures.append(prefix + " is not an object")
-            baselines.append(None)
-            continue
-        if "rows" in expect and step.get("rows") != expect["rows"]:
-            failures.append(prefix + " rows is " + json.dumps(step.get("rows")) + ", expected " + str(expect["rows"]))
-        comparison = step.get("comparison")
-        if not isinstance(comparison, dict):
-            failures.append(prefix + " has no comparison")
-            baselines.append(None)
-            continue
-        failures += [prefix + ": " + failure for failure in comparison_failures(expect, comparison)]
-        baseline = baseline_rows_read(comparison)
-        baselines.append(baseline)
-        ceiling = expect.get("baseline_rows_read_at_most")
-        if ceiling is not None and (not isinstance(baseline, int) or baseline > ceiling):
-            failures.append(prefix + " baseline rows_read is " + json.dumps(baseline) + ", at most " + str(ceiling))
-        floor = expect.get("baseline_rows_read_at_least")
-        if floor is not None and (not isinstance(baseline, int) or baseline < floor):
-            failures.append(prefix + " baseline rows_read is " + json.dumps(baseline) + ", at least " + str(floor))
-    if spec.get("grows"):
-        first, last = baselines[0], baselines[-1]
-        if not isinstance(first, int) or not isinstance(last, int):
-            failures.append("baseline rows_read is not a number on the first and last steps")
-        elif last < first * 10:
-            failures.append(
-                "baseline rows_read grows from " + str(first) + " to " + str(last) + ", expected at least 10x"
-            )
-    failures += trend_failures(spec, report)
-    return failures
-
-
-def trend_failures(spec, report):
-    failures = []
-    trend = report.get("trend")
-    for key, wanted in spec.get("trend", {}).items():
-        series = trend.get(key) if isinstance(trend, dict) else None
-        found = series.get("class") if isinstance(series, dict) else None
-        if found != wanted:
-            failures.append("trend." + key + " is " + json.dumps(found) + ", expected " + json.dumps(wanted))
-    codes = []
-    findings = report.get("findings")
-    if isinstance(findings, list):
-        for entry in findings:
-            if isinstance(entry, dict) and isinstance(entry.get("code"), str):
-                codes.append(entry["code"])
-    for wanted in spec.get("findings", []):
-        if wanted not in codes:
-            failures.append("the report has no finding " + json.dumps(wanted))
-    for unwanted in spec.get("findings_exclude", []):
-        if unwanted in codes:
-            failures.append("the report has the finding " + json.dumps(unwanted))
-    return failures
-
-
 def write_failures(specs, observed):
     if len(observed) != len(specs):
         return ["the report holds " + str(len(observed)) + " write comparisons; the case checks " + str(len(specs))]
@@ -885,8 +733,6 @@ def comparison_failures(expect, comparison):
             failures += rows_failures(key, comparison, expect[key])
     if "warnings" in expect:
         failures += warning_failures(comparison.get("warnings"), expect["warnings"])
-    if "sql_warnings" in expect:
-        failures += sql_warnings_failures(comparison.get("sql_warnings"), expect["sql_warnings"])
     return failures
 
 
@@ -1022,28 +868,6 @@ def warning_failures(warnings, spec):
     return failures
 
 
-def sql_warnings_failures(sql_warnings, spec):
-    warnings = [warning for warning in sql_warnings or [] if isinstance(warning, dict)]
-    codes = [str(warning.get("code", "")) for warning in warnings]
-    listed = "; codes: " + json.dumps(codes)
-
-    def matches(predicate):
-        return any(all(warning.get(key) == value for key, value in predicate.items()) for warning in warnings)
-
-    failures = []
-    for predicate in spec.get("contains", []):
-        if not matches(predicate):
-            failures.append("the sql warnings have no " + wanted_warning(predicate) + listed)
-    for predicate in spec.get("excludes", []):
-        if matches(predicate):
-            failures.append("the sql warnings hold " + wanted_warning(predicate) + listed)
-    return failures
-
-
-def wanted_warning(predicate):
-    return predicate["code"] if "code" in predicate else json.dumps(predicate)
-
-
 def batch_failures(spec, batch):
     if not isinstance(batch, dict):
         return ["there is no batch report"]
@@ -1054,14 +878,19 @@ def batch_failures(spec, batch):
         )
     counts = spec.get("counts")
     if counts is not None:
-        summary = batch.get("summary")
-        if not isinstance(summary, list) or not summary or not isinstance(summary[0], dict):
-            failures.append("the batch report has no first summary entry")
+        candidates = batch.get("candidates")
+        if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
+            failures.append("the batch report has no first candidate entry")
             return failures
-        entry = summary[0]
+        entry = candidates[0].get("counts")
+        if not isinstance(entry, dict):
+            failures.append("candidates[0] has no counts object")
+            return failures
         for key, count in counts.items():
             if entry.get(key) != count:
-                failures.append("summary[0]." + key + " is " + json.dumps(entry.get(key)) + ", expected " + str(count))
+                failures.append(
+                    "candidates[0].counts." + key + " is " + json.dumps(entry.get(key)) + ", expected " + str(count)
+                )
     return failures
 
 
@@ -1103,8 +932,15 @@ def index_columns(sql):
 
 def suggest_failures(spec, batch):
     if not isinstance(batch, dict):
-        return ["there is no batch report"]
+        return ["there is no suggest report"]
     failures = []
+    if "index_needed" in spec and batch.get("index_needed") != spec["index_needed"]:
+        failures.append(
+            "index_needed is "
+            + json.dumps(batch.get("index_needed"))
+            + ", expected "
+            + json.dumps(spec["index_needed"])
+        )
     recommended = batch.get("recommended")
     if "recommended" in spec:
         if spec["recommended"] and not (isinstance(recommended, str) and recommended.startswith("suggested:")):
@@ -1117,16 +953,16 @@ def suggest_failures(spec, batch):
             failures.append("there is no recommended index to read the columns from")
             return failures
         entry = None
-        for summary in batch.get("summary") or []:
-            if isinstance(summary, dict) and summary.get("candidate") == recommended:
-                entry = summary
+        for candidate in batch.get("candidates") or []:
+            if isinstance(candidate, dict) and candidate.get("candidate") == recommended:
+                entry = candidate
                 break
         if entry is None:
-            failures.append("the summary names no candidate " + json.dumps(recommended))
+            failures.append("the candidates list names no candidate " + json.dumps(recommended))
             return failures
-        sql = entry.get("index_sql_text")
+        sql = entry.get("sql")
         if not isinstance(sql, str):
-            failures.append("the summary entry has no index_sql_text")
+            failures.append("the candidate entry has no sql")
             return failures
         columns = index_columns(sql)
         expected = [column.lower() for column in leads_with]
@@ -1182,18 +1018,19 @@ def comparison_signature(comparison):
 
 
 def summary_signature(batch):
-    summary = batch.get("summary")
-    if not isinstance(summary, list):
+    candidates = batch.get("candidates")
+    if not isinstance(candidates, list):
         return None
     entries = []
-    for entry in summary:
+    for entry in candidates:
         if not isinstance(entry, dict):
             entries.append(None)
             continue
+        counts = entry.get("counts")
         entries.append(
             {
                 "candidate": entry.get("candidate"),
-                "counts": {key: entry.get(key) for key in COUNT_KEYS},
+                "counts": {key: counts.get(key) for key in COUNT_KEYS} if isinstance(counts, dict) else None,
             }
         )
     return entries
@@ -1208,7 +1045,7 @@ def signature(observation):
     batch = observation["batch"]
     if isinstance(batch, dict):
         result["recommended"] = batch.get("recommended")
-        result["summary"] = summary_signature(batch)
+        result["candidates"] = summary_signature(batch)
     return result
 
 
@@ -1528,21 +1365,48 @@ def summarize(root, cases, repeat, failures, known_wrong, rows):
     return total
 
 
+def filter_cases(all_cases, name, mode, exclude=None):
+    cases = all_cases
+    if mode is not None:
+        if mode not in MODES:
+            raise Unusable("unknown --mode: " + mode + "; allowed: " + ", ".join(MODES))
+        cases = [case for case in cases if case.mode == mode]
+    if name is not None:
+        cases = [case for case in cases if case.name == name]
+        if not cases:
+            raise Unusable("there is no case named " + name)
+    elif not cases:
+        raise Unusable("there are no cases matching --mode " + str(mode))
+    if exclude:
+        known = {case.name for case in all_cases}
+        for excluded in exclude:
+            if excluded not in known:
+                raise Unusable("there is no case named " + excluded)
+        excluded_set = set(exclude)
+        cases = [case for case in cases if case.name not in excluded_set]
+        if not cases:
+            raise Unusable("there are no cases remaining after --exclude-case")
+    return cases
+
+
 def usage():
     sys.stderr.write(
-        "usage: python3 scripts/check_accuracy.py [--root DIR] [--case NAME] [--repeat N] [--binary PATH]\n"
+        "usage: python3 scripts/check_accuracy.py"
+        " [--root DIR] [--case NAME] [--exclude-case NAME] [--mode MODE] [--repeat N] [--binary PATH]\n"
     )
 
 
 def main(argv):
     root = None
     name = None
+    mode = None
+    exclude: list[str] = []
     repeat_raw = str(DEFAULT_REPEAT)
     binary = None
     rest = argv[1:]
     while rest:
         head = rest[0]
-        if head in ("--root", "--case", "--repeat", "--binary"):
+        if head in ("--root", "--case", "--exclude-case", "--mode", "--repeat", "--binary"):
             if len(rest) < 2:
                 usage()
                 return 2
@@ -1552,6 +1416,10 @@ def main(argv):
                 root = value
             elif head == "--case":
                 name = value
+            elif head == "--exclude-case":
+                exclude.append(value)
+            elif head == "--mode":
+                mode = value
             elif head == "--repeat":
                 repeat_raw = value
             else:
@@ -1577,12 +1445,7 @@ def main(argv):
             raise Unusable(
                 "the corpus holds " + str(len(all_cases)) + " cases; at least " + str(MINIMUM_CASES) + " are expected"
             )
-        if name is not None:
-            cases = [case for case in all_cases if case.name == name]
-            if not cases:
-                raise Unusable("there is no case named " + name)
-        else:
-            cases = all_cases
+        cases = filter_cases(all_cases, name, mode, exclude)
         binary = binary_path(root, binary)
     except Unusable as error:
         sys.stderr.write("accuracy: " + str(error) + "\n")

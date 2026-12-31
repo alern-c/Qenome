@@ -19,20 +19,6 @@
       ]
     },
     "rows_read": "same",
-    "rows_written": "same",
-    "sql_warnings": {
-      "contains": [
-        {
-          "code": "function_on_column",
-          "plan_checked": true
-        }
-      ]
-    },
-    "human": {
-      "contains": [
-        "SQL warnings",
-        "function_on_column"
-      ]
-    }
+    "rows_written": "same"
   }
 }

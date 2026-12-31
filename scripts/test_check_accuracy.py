@@ -46,11 +46,10 @@ COUNTERS_VARIANT = {
 COUNT_KEYS = (
     "improved",
     "no_effect",
-    "needs_check",
+    "regressed",
     "mismatch",
-    "incomparable",
-    "timeout",
     "not_judged",
+    "timeout",
 )
 
 
@@ -149,7 +148,9 @@ def refuse_expect(checker, label: str, value: dict[str, Any], mention: str) -> N
 
 def comparison(**overrides: Any) -> dict[str, Any]:
     value = {
-        "schema_version": 2,
+        "schema_version": 3,
+        "command": "compare",
+        "ok": True,
         "exit_code": 0,
         "result": "match",
         "verdict": "improved",
@@ -181,7 +182,7 @@ def observation(
     if batch is not None:
         stdout = json.dumps(batch) + "\n"
     if error is not None:
-        stderr = json.dumps({"schema_version": 2, "exit_code": exit_code, "error": error}) + "\n"
+        stderr = json.dumps({"schema_version": 3, "exit_code": exit_code, "error": error}) + "\n"
     done = subprocess.CompletedProcess(["qenome"], exit_code, stdout, stderr)
     return checker.observation_from(done)
 
@@ -189,21 +190,52 @@ def observation(
 def batch_report(
     recommended: str | None = None,
     counts: dict[str, int] | None = None,
-    index_sql: str | None = None,
     results: list[dict[str, Any]] | None = None,
+    command: str = "compare",
 ) -> dict[str, Any]:
-    entry: dict[str, Any] = {"status": "compared", "index_sql_text": index_sql or INDEX}
+    counts_obj: dict[str, int] = {}
     for key in COUNT_KEYS:
-        entry[key] = 0
+        counts_obj[key] = 0
     for key, value in (counts or {}).items():
-        entry[key] = value
-    entry["candidate"] = "candidate.sql" if recommended is None else recommended
+        counts_obj[key] = value
+    candidate_name = "candidate.sql" if recommended is None else recommended
     return {
-        "batch_schema_version": 1,
+        "schema_version": 3,
+        "command": command,
+        "ok": True,
         "exit_code": 0,
         "recommended": recommended,
-        "summary": [entry],
+        "candidates": [{"candidate": candidate_name, "status": "compared", "counts": counts_obj}],
         "results": results if results is not None else [],
+        "warnings": [],
+    }
+
+
+def suggest_report(
+    recommended: str | None = "suggested:1",
+    index_needed: bool = True,
+    index_sql: str | None = None,
+    comparison_obj: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    candidates: list[dict[str, Any]] = []
+    if recommended is not None:
+        candidates.append(
+            {
+                "candidate": recommended,
+                "sql": index_sql or INDEX,
+                "verdict": "improved",
+                "result": "match",
+                "comparison": comparison() if comparison_obj is None else comparison_obj,
+            }
+        )
+    return {
+        "schema_version": 3,
+        "command": "suggest",
+        "ok": True,
+        "exit_code": 0,
+        "index_needed": index_needed,
+        "recommended": recommended,
+        "candidates": candidates,
         "warnings": [],
     }
 
@@ -214,10 +246,12 @@ def multi_batch(second: dict[str, Any] | None = None, count: int = 2, recommende
         {"comparison": comparison() if second is None else second},
     ]
     return {
-        "batch_schema_version": 1,
+        "schema_version": 3,
+        "command": "compare",
+        "ok": True,
         "exit_code": 0,
         "recommended": recommended,
-        "summary": [],
+        "candidates": [],
         "results": results[:count],
         "warnings": [],
     }
@@ -240,7 +274,7 @@ def parser_tests(checker) -> None:
         case = checker.load_case(root, "plain")
         expect("a plain case loads", case.mode == "compare", case.mode)
         argv = case.argv("/qenome")
-        expected = ["/qenome", "db.sqlite", "select.sql", "index.sql", "--runs", "0", "--format", "json"]
+        expected = ["/qenome", "compare", "db.sqlite", "select.sql", "index.sql", "--runs", "0", "--format", "json"]
         expect("a plain case builds the compare command", argv == expected, argv)
 
         timing_files = with_case(document(args=["--runs", "6"], timing="stable"))
@@ -253,11 +287,12 @@ def parser_tests(checker) -> None:
         suggest_files = {
             "schema.sql": SCHEMA,
             "select.sql": SELECT,
-            "case.json": document(args=["--suggest", "--bind", "1:int:1"]),
+            "case.json": document(expect={"suggest": {"recommended": True}}, args=["--bind", "1:int:1"]),
         }
         make_case(root, "suggest", suggest_files)
         case = checker.load_case(root, "suggest")
         expect("a suggest case loads", case.mode == "suggest", case.mode)
+        expect("a suggest case uses the suggest subcommand", case.argv("/qenome")[1] == "suggest", case.argv("/qenome"))
         expect("a suggest case has no --runs", "--runs" not in case.argv("/qenome"), case.argv("/qenome"))
 
         write_files = {
@@ -269,7 +304,11 @@ def parser_tests(checker) -> None:
         make_case(root, "write", write_files)
         case = checker.load_case(root, "write")
         argv = case.argv("/qenome")
-        expect("a write case uses --write", case.mode == "write" and "--write" in argv, argv)
+        expect(
+            "a write case uses compare --write",
+            case.mode == "write" and argv[1] == "compare" and "--write" in argv,
+            argv,
+        )
         expect("a write case passes the index file", "--index-sql" in argv, argv)
 
         migration_files = {
@@ -282,8 +321,10 @@ def parser_tests(checker) -> None:
         make_case(root, "migration", migration_files)
         case = checker.load_case(root, "migration")
         argv = case.argv("/qenome")
-        expect("a migration case uses --batch", case.mode == "batch" and "--batch" in argv, argv)
-        expect("a migration case uses --migration", "--migration" in argv, argv)
+        expect(
+            "a migration case uses the migration subcommand", case.mode == "migration" and argv[1] == "migration", argv
+        )
+        expect("a migration case passes migration.sql", "migration.sql" in argv, argv)
 
         batch_files = {
             "schema.sql": SCHEMA,
@@ -294,7 +335,25 @@ def parser_tests(checker) -> None:
         }
         make_case(root, "batch", batch_files)
         case = checker.load_case(root, "batch")
-        expect("a batch case uses --batch", case.mode == "batch" and "--batch" in case.argv("/qenome"), case.mode)
+        expect(
+            "a batch case uses compare --manifest",
+            case.mode == "batch" and case.argv("/qenome")[1] == "compare" and "--manifest" in case.argv("/qenome"),
+            case.argv("/qenome"),
+        )
+
+        rank_files = {
+            "schema.sql": SCHEMA,
+            "select.sql": SELECT,
+            "batch.json": batch_manifest(),
+            "case.json": document(expect={"rank": {"likely_full_scans": 1}}),
+        }
+        make_case(root, "rank", rank_files)
+        case = checker.load_case(root, "rank")
+        expect(
+            "a rank case uses the rank subcommand",
+            case.mode == "rank" and case.argv("/qenome")[1] == "rank",
+            case.argv("/qenome"),
+        )
 
         seeded_files = {
             "schema.sql": SCHEMA,
@@ -364,9 +423,21 @@ def parser_tests(checker) -> None:
         )
         refuse_case(
             checker,
-            "a suggest case with index.sql is refused",
-            with_case(document(args=["--suggest"])),
+            "a manifest case with index.sql is refused",
+            {
+                "schema.sql": SCHEMA,
+                "select.sql": SELECT,
+                "index.sql": INDEX,
+                "batch.json": batch_manifest([]),
+                "case.json": document(),
+            },
             "index.sql",
+        )
+        refuse_case(
+            checker,
+            "a case that sets --manifest is refused",
+            with_case(document(args=["--manifest", "batch.json"])),
+            "--manifest",
         )
         refuse_case(
             checker,
@@ -478,21 +549,20 @@ def parser_tests(checker) -> None:
         )
         refuse_case(
             checker,
-            "a manifest with writes needs --migration",
+            "a manifest with empty writes is refused",
             {
                 "schema.sql": SCHEMA,
                 "select.sql": SELECT,
-                "w.sql": "DELETE FROM events;\n",
                 "batch.json": json.dumps(
                     {
                         "queries": [{"select": "select.sql"}],
                         "candidates": [],
-                        "writes": [{"write": "w.sql"}],
+                        "writes": [],
                     }
                 ),
                 "case.json": document(),
             },
-            "needs --migration",
+            "non-empty array",
         )
         refuse_case(
             checker,
@@ -750,30 +820,57 @@ def expectation_tests(checker) -> None:
     check_fail(
         checker,
         "a different summary count fails",
-        {"batch": {"counts": {"needs_check": 1}}},
+        {"batch": {"counts": {"regressed": 1}}},
         batch,
-        "summary[0].needs_check",
+        "candidates[0].counts.regressed",
     )
     check_pass(checker, "a batch exit_code matches", {"exit_code": 6}, batch)
     check_fail(checker, "a missing batch report fails", {"batch": {"recommended": None}}, good, "no batch report")
 
-    suggested = batch_report(
+    suggested = suggest_report(
         recommended="suggested:1",
-        counts={"improved": 1},
+        index_needed=True,
         index_sql="CREATE INDEX x ON events(customer_id, status);",
     )
     suggest = observation(checker, batch=suggested)
     check_pass(checker, "a suggested recommendation passes", {"suggest": {"recommended": True}}, suggest)
+    check_pass(checker, "a suggested index_needed passes", {"suggest": {"index_needed": True}}, suggest)
+    check_fail(checker, "a wrong index_needed fails", {"suggest": {"index_needed": False}}, suggest, "index_needed is")
     check_fail(checker, "a missing suggestion fails", {"suggest": {"recommended": False}}, suggest, "expected null")
     check_pass(checker, "a leading column passes", {"suggest": {"leads_with": ["customer_id"]}}, suggest)
     check_fail(checker, "a wrong leading column fails", {"suggest": {"leads_with": ["status"]}}, suggest, "leads with")
     check_fail(
         checker,
-        "a suggestion check needs a batch report",
+        "a suggestion check needs a suggest report",
         {"suggest": {"recommended": True}},
         good,
-        "no batch report",
+        "no suggest report",
     )
+
+    rank_doc = {
+        "schema_version": 3,
+        "command": "rank",
+        "ok": True,
+        "exit_code": 0,
+        "likely_full_scans": 2,
+        "queries": [{"select": "slow.sql"}, {"select": "fast.sql"}],
+        "note": "ranked by local scan heuristic",
+    }
+    rank_obs = observation(checker, report=rank_doc)
+    check_pass(
+        checker,
+        "a rank expectation matches",
+        {"rank": {"likely_full_scans": 2, "first": "slow.sql", "note": "heuristic"}},
+        rank_obs,
+    )
+    check_fail(
+        checker,
+        "a wrong rank first query fails",
+        {"rank": {"first": "fast.sql"}},
+        rank_obs,
+        "the first query is",
+    )
+    check_fail(checker, "a missing rank report fails", {"rank": {"likely_full_scans": 1}}, good, "no rank report")
 
     error = observation(checker, error={"code": "no_candidates", "message": "none", "hint": "add one"}, exit_code=1)
     check_pass(checker, "an error code matches", {"error": {"code": "no_candidates"}}, error)
@@ -781,10 +878,12 @@ def expectation_tests(checker) -> None:
     check_fail(checker, "a wrong error code fails", {"error": {"code": "suggest_failed"}}, error, "the error code is")
 
     two = {
-        "batch_schema_version": 1,
+        "schema_version": 3,
+        "command": "compare",
+        "ok": True,
         "exit_code": 0,
         "recommended": None,
-        "summary": [],
+        "candidates": [],
         "results": [{"comparison": comparison()}, {"comparison": comparison()}],
         "warnings": [],
     }
@@ -811,13 +910,26 @@ def expectation_tests(checker) -> None:
             {
                 "write": "w.sql",
                 "candidate": "m.sql",
-                "status": "compared",
-                "comparison": comparison(verdict="regressed"),
+                "result": "match",
+                "verdict": "regressed",
+                "baseline_rows_read": 10,
+                "variant_rows_read": 1000,
+                "baseline_rows_written": 1,
+                "variant_rows_written": 1,
             }
         ],
     )
     writes = observation(checker, batch=writes_report)
-    check_pass(checker, "a write verdict matches", {"writes": [{"verdict": "regressed"}]}, writes)
+    check_pass(
+        checker,
+        "a flat write entry matches verdict and counters",
+        {
+            "writes": [
+                {"verdict": "regressed", "rows_read": {"direction": "increase"}, "rows_written": {"direction": "same"}}
+            ]
+        },
+        writes,
+    )
     check_fail(checker, "a different write verdict fails", {"writes": [{"verdict": "no-effect"}]}, writes, "writes[0]")
     check_fail(
         checker,
@@ -826,133 +938,6 @@ def expectation_tests(checker) -> None:
         writes,
         "1 write comparisons",
     )
-
-
-def sql_warnings_tests(checker) -> None:
-    reported = comparison(sql_warnings=[{"code": "function_on_column", "plan_checked": True}])
-    good = observation(checker, report=reported)
-    check_pass(
-        checker,
-        "a matching sql warning passes",
-        {"sql_warnings": {"contains": [{"code": "function_on_column", "plan_checked": True}]}},
-        good,
-    )
-    check_pass(
-        checker,
-        "a sql warning predicate matches with extra observed keys",
-        {"sql_warnings": {"contains": [{"code": "function_on_column"}]}},
-        good,
-    )
-    check_pass(
-        checker,
-        "a sql warning predicate matches among many entries in any order",
-        {"sql_warnings": {"contains": [{"plan_checked": True}]}},
-        observation(
-            checker,
-            report=comparison(
-                sql_warnings=[{"code": "data_too_small"}, {"code": "function_on_column", "plan_checked": True}]
-            ),
-        ),
-    )
-    check_pass(
-        checker,
-        "an absent sql warning passes the excludes",
-        {"sql_warnings": {"excludes": [{"code": "select_star"}]}},
-        good,
-    )
-    check_fail(
-        checker,
-        "a different sql warning code fails",
-        {"sql_warnings": {"contains": [{"code": "select_star"}]}},
-        good,
-        "the sql warnings have no select_star; codes:",
-    )
-    check_fail(
-        checker,
-        "a different sql warning plan_checked fails",
-        {"sql_warnings": {"contains": [{"code": "function_on_column", "plan_checked": False}]}},
-        good,
-        "the sql warnings have no function_on_column",
-    )
-    check_fail(
-        checker,
-        "a present sql warning fails the excludes",
-        {"sql_warnings": {"excludes": [{"code": "function_on_column"}]}},
-        good,
-        "the sql warnings hold function_on_column",
-    )
-    check_fail(
-        checker,
-        "a sql warning fails without a comparison object",
-        {"sql_warnings": {"contains": [{"code": "function_on_column"}]}},
-        observation(checker, batch=batch_report()),
-        "there is no comparison object",
-    )
-
-    refuse_expect(
-        checker,
-        "an empty sql_warnings expect is refused",
-        {"sql_warnings": {}},
-        "needs contains or excludes",
-    )
-    refuse_expect(
-        checker,
-        "a sql warning with an unknown key is refused",
-        {"sql_warnings": {"contains": [{"code": "a", "plan": True}]}},
-        "unknown key(s): plan",
-    )
-    refuse_expect(
-        checker,
-        "a sql warning without a check is refused",
-        {"sql_warnings": {"contains": [{}]}},
-        "needs a check",
-    )
-    refuse_expect(
-        checker,
-        "a sql warning code that is not a string is refused",
-        {"sql_warnings": {"contains": [{"code": 7}]}},
-        "code must be a non-empty string",
-    )
-    refuse_expect(
-        checker,
-        "a sql warning message that is not a string is refused",
-        {"sql_warnings": {"contains": [{"message": []}]}},
-        "message must be a non-empty string",
-    )
-    refuse_expect(
-        checker,
-        "a sql warning line that is not a number is refused",
-        {"sql_warnings": {"contains": [{"line": "3"}]}},
-        "line must be a whole number",
-    )
-    refuse_expect(
-        checker,
-        "a sql warning plan_checked that is not a boolean is refused",
-        {"sql_warnings": {"contains": [{"plan_checked": 1}]}},
-        "plan_checked must be true or false",
-    )
-    refuse_expect(
-        checker,
-        "a sql_warnings contains that is not an array is refused",
-        {"sql_warnings": {"contains": "function_on_column"}},
-        "must be a non-empty array",
-    )
-
-    batch_files = {
-        "schema.sql": SCHEMA,
-        "select.sql": SELECT,
-        "candidate.sql": INDEX,
-        "batch.json": batch_manifest([{"index_sql": "candidate.sql"}]),
-        "case.json": document({"exit": 0, "sql_warnings": {"contains": [{"code": "function_on_column"}]}}),
-    }
-    refuse_case(checker, "a batch case refuses sql_warnings", batch_files, "needs a plain compare case")
-    scale_files = with_case(
-        document(
-            {"exit": 0, "sql_warnings": {"contains": [{"code": "function_on_column"}]}},
-            args=["--scale", "10,100"],
-        )
-    )
-    refuse_case(checker, "a scale case refuses sql_warnings", scale_files, "needs a plain compare case")
 
 
 def repeat_tests(checker) -> None:
@@ -1336,7 +1321,7 @@ def summary_tests(checker) -> None:
         },
         {
             "name": "c",
-            "expected_verdict": "needs-check",
+            "expected_verdict": "regressed",
             "expected_result": "mismatch",
             "verdicts": [],
             "known_wrong": None,
@@ -1346,7 +1331,7 @@ def summary_tests(checker) -> None:
     line = checker.summary_line(rows)
     expect(
         "the summary line counts the expected verdicts",
-        "expected verdicts improved 1, no-effect 1, needs-check 1, unstated 1" in line,
+        "expected verdicts improved 1, no-effect 1, regressed 1, unstated 1" in line,
         line,
     )
     expect(
@@ -1397,7 +1382,7 @@ def summary_tests(checker) -> None:
         },
         {
             "name": "c",
-            "expected_verdict": "needs-check",
+            "expected_verdict": "regressed",
             "expected_result": "match",
             "verdicts": ["improved"],
             "known_wrong": "https://example.test/1",
@@ -1418,7 +1403,7 @@ def summary_tests(checker) -> None:
     text = buffer.getvalue()
     expect(
         "the summary line prints the case counts",
-        "accuracy summary: expected verdicts no-effect 3, needs-check 1" in text,
+        "accuracy summary: expected verdicts no-effect 3, regressed 1" in text,
         text,
     )
     expect(
@@ -1486,6 +1471,14 @@ def observation_tests(checker) -> None:
         expect("a JSON array report is unusable", "one JSON object" in str(array), str(array))
     else:
         expect("a JSON array report is unusable", False, "no error")
+    try:
+        checker.observation_from(
+            subprocess.CompletedProcess(["qenome"], 0, json.dumps({"schema_version": 2, "command": "compare"}), "")
+        )
+    except checker.Unusable as old_schema:
+        expect("an old schema_version is unusable", "schema_version" in str(old_schema), str(old_schema))
+    else:
+        expect("an old schema_version is unusable", False, "no error")
 
 
 def command_line_tests(checker) -> None:
@@ -1516,7 +1509,7 @@ def command_line_tests(checker) -> None:
     try:
         checker.binary_path(tempfile.gettempdir(), None)
     except checker.Unusable as unbuilt:
-        expect("a missing default binary is unusable", "zig build" in str(unbuilt), str(unbuilt))
+        expect("a missing default binary is unusable", "cargo build" in str(unbuilt), str(unbuilt))
     else:
         expect("a missing default binary is unusable", False, "no error")
     accepted = checker.binary_path(ROOT, CHECKER) == os.path.abspath(CHECKER)
@@ -1532,99 +1525,44 @@ def command_line_tests(checker) -> None:
         expect("the corpus case has a schema: " + case.name, os.path.isfile(schema), case.path)
     absent = checker.main(["check_accuracy.py", "--case", "no-such-case"])
     expect("an unknown corpus case is refused", absent == 2, absent)
-
-
-def scale_expect_tests(checker) -> None:
-    normalized = checker.load_expect(
-        "x",
-        {"scale": {"grows": True, "steps": [{"rows": 100, "verdict": "improved"}, {"rows": 10000}]}},
-    )
-    expect("a scale expect keeps the steps", normalized["scale"]["grows"] is True, normalized)
-    flat = {
-        "steps": [
-            {"rows": 100, "comparison": {"baseline": {"counters": {"rows_read": 100}}}},
-            {"rows": 10000, "comparison": {"baseline": {"counters": {"rows_read": 200}}}},
-        ]
-    }
-    failures = checker.scale_failures(normalized["scale"], flat)
-    expect("a full scan that stays small fails the growth check", any("10x" in item for item in failures), failures)
-    grown = {
-        "steps": [
-            {
-                "rows": 100,
-                "comparison": {
-                    "verdict": "improved",
-                    "baseline": {"counters": {"rows_read": 100}},
-                    "warnings": [{"code": "data_too_small"}],
-                },
-            },
-            {
-                "rows": 10000,
-                "comparison": {
-                    "baseline": {"counters": {"rows_read": 10000}},
-                    "warnings": [],
-                },
-            },
-        ]
-    }
-    failures = checker.scale_failures(normalized["scale"], grown)
-    expect("a full scan that grows tenfold passes", failures == [], failures)
-
-    classified = checker.load_expect(
-        "x",
-        {
-            "scale": {
-                "grows": True,
-                "trend": {"baseline_rows_read": "linear", "variant_rows_read": "constant"},
-                "findings": ["gain_grows_with_scale"],
-                "findings_exclude": ["regresses_at_scale"],
-                "steps": [{"rows": 100}, {"rows": 10000}],
-            }
-        },
-    )
+    bad_mode = checker.main(["check_accuracy.py", "--mode", "invalid"])
+    expect("an unknown --mode is refused", bad_mode == 2, bad_mode)
+    missing_mode = checker.main(["check_accuracy.py", "--mode"])
+    expect("a missing --mode value is refused", missing_mode == 2, missing_mode)
+    selected = checker.filter_cases(cases, None, "compare")
     expect(
-        "a scale expect keeps the trend and the findings",
-        classified["scale"]["trend"]["baseline_rows_read"] == "linear"
-        and classified["scale"]["findings"] == ["gain_grows_with_scale"],
-        classified,
+        "filter_cases keeps only compare cases",
+        bool(selected) and all(c.mode == "compare" for c in selected),
+        len(selected),
     )
-    matched = {
-        "steps": grown["steps"],
-        "trend": {"baseline_rows_read": {"class": "linear"}, "variant_rows_read": {"class": "constant"}},
-        "findings": [{"code": "gain_grows_with_scale"}],
-    }
-    failures = checker.scale_failures(classified["scale"], matched)
-    expect("a matching trend and finding pass", failures == [], failures)
-    wrong = {
-        "steps": grown["steps"],
-        "trend": {"baseline_rows_read": {"class": "sublinear"}, "variant_rows_read": {"class": "constant"}},
-        "findings": [{"code": "regresses_at_scale"}],
-    }
-    failures = checker.scale_failures(classified["scale"], wrong)
-    expect("a wrong trend class fails", any("trend.baseline_rows_read" in item for item in failures), failures)
-    expect("a missing finding fails", any("no finding" in item for item in failures), failures)
-    expect("an unexpected finding fails", any("has the finding" in item for item in failures), failures)
-    for bad in (
-        {"steps": [{"rows": 100}], "trend": {"baseline_rows_read": "huge"}},
-        {"steps": [{"rows": 100}], "findings": []},
-        {"steps": [{"rows": 100}], "unknown": True},
-    ):
-        try:
-            checker.load_expect("x", {"scale": bad})
-        except checker.Unusable:
-            refused = True
-        else:
-            refused = False
-        expect("a bad scale expect is refused: " + json.dumps(bad), refused, bad)
+    expect("filter_cases drops non-compare cases", len(selected) < len(cases), (len(selected), len(cases)))
+    missing_exclude = checker.main(["check_accuracy.py", "--exclude-case"])
+    expect("a missing --exclude-case value is refused", missing_exclude == 2, missing_exclude)
+    unknown_exclude = checker.main(["check_accuracy.py", "--exclude-case", "no-such-case"])
+    expect("an unknown --exclude-case is refused", unknown_exclude == 2, unknown_exclude)
+    excluded_two = [selected[0].name, selected[1].name]
+    pure_compare = checker.filter_cases(cases, None, "compare", excluded_two)
+    pure_names = {case.name for case in pure_compare}
+    expect(
+        "filter_cases excludes the requested cases",
+        len(pure_compare) == len(selected) - 2
+        and excluded_two[0] not in pure_names
+        and excluded_two[1] not in pure_names,
+        len(pure_compare),
+    )
+    try:
+        checker.filter_cases(cases, selected[0].name, "compare", [selected[0].name])
+    except checker.Unusable as empty_remaining:
+        expect("excluding every selected case is refused", "remaining" in str(empty_remaining), str(empty_remaining))
+    else:
+        expect("excluding every selected case is refused", False, "no error")
 
 
 def main() -> int:
     checker = load_checker()
     parser_tests(checker)
     parser_value_tests(checker)
-    scale_expect_tests(checker)
     expectation_tests(checker)
-    sql_warnings_tests(checker)
     repeat_tests(checker)
     effect_tests(checker)
     timing_tests(checker)

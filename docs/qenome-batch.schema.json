@@ -1,335 +1,192 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "qenome-batch.schema.json",
-  "title": "Qenome batch report (batch_schema_version 1)",
-  "description": "Stdout object after --batch. Each compared pair embeds the schema_version 2 comparison object from qenome-report.schema.json. See docs/json.md.",
+  "title": "Qenome manifest and migration report (schema_version 3)",
+  "description": "Stdout object after qenome compare --manifest, qenome suggest --manifest, or qenome migration. See docs/json.md.",
   "type": "object",
   "additionalProperties": true,
   "required": [
-    "batch_schema_version",
+    "schema_version",
+    "command",
+    "ok",
     "exit_code",
+    "database",
+    "manifest",
+    "sqlite_version",
+    "work_dir_parent",
+    "size_metric",
     "recommended",
-    "summary",
+    "summary_sentence",
+    "candidates",
     "results",
     "warnings",
-    "sql_warnings"
+    "local_measurement_note"
   ],
   "properties": {
-    "batch_schema_version": { "const": 1 },
+    "schema_version": { "const": 3 },
+    "command": { "enum": ["compare", "suggest", "migration"] },
+    "ok": { "type": "boolean" },
     "exit_code": { "enum": [0, 1, 3, 4, 6, 124] },
-    "recommended": {
-      "description": "A manifest index_sql path, the --migration path, or suggested:N with --suggest. Null when no candidate qualifies.",
-      "type": ["string", "null"]
-    },
-    "migration": {
-      "description": "Present only with --migration: the applied file and its statements.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["path", "statements"],
-      "properties": {
-        "path": { "type": "string" },
-        "statements": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["kind", "sql"],
-            "properties": {
-              "kind": { "enum": ["create_index", "drop_index", "create_table", "alter_table"] },
-              "sql": { "type": "string", "minLength": 1 }
-            }
-          }
-        }
-      }
-    },
-    "seed_data": {
-      "description": "Present only with --seed-data. The embedded comparison objects under results do not repeat it.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["path", "seed", "rows", "tables"],
-      "properties": {
-        "path": { "type": "string" },
-        "seed": { "type": "integer", "minimum": 0 },
-        "rows": { "type": "integer", "minimum": 0 },
-        "tables": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["table", "rows"],
-            "properties": {
-              "table": { "type": "string" },
-              "rows": { "type": "integer", "minimum": 0 }
-            }
-          }
-        }
-      }
-    },
-    "summary": {
+    "database": { "type": "string" },
+    "manifest": { "type": "string" },
+    "sqlite_version": { "type": "string" },
+    "work_dir_parent": { "type": "string" },
+    "size_metric": { "enum": ["file_bytes", "bytes_in_use"] },
+    "recommended": { "type": ["string", "null"] },
+    "summary_sentence": { "type": "string" },
+    "allowed_small_tables": { "type": "array", "items": { "type": "string" } },
+    "migration_statements": {
       "type": "array",
       "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "sql"],
+        "properties": {
+          "kind": { "enum": ["create_index", "drop_index", "create_table", "alter_table"] },
+          "sql": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "candidates": {
+      "type": "array",
       "maxItems": 100,
-      "items": { "$ref": "#/$defs/summary" }
+      "items": { "$ref": "#/$defs/candidate" }
     },
     "results": {
       "type": "array",
       "maxItems": 10000,
-      "items": { "$ref": "#/$defs/result" }
+      "items": { "$ref": "#/$defs/query_result" }
     },
+    "writes_summary": { "$ref": "#/$defs/writes_summary" },
     "writes": {
-      "description": "Present only when the manifest has writes, which needs --migration: one object per write statement, in manifest order.",
       "type": "array",
-      "minItems": 1,
-      "maxItems": 100,
-      "items": { "$ref": "#/$defs/write" }
+      "maxItems": 10000,
+      "items": { "$ref": "#/$defs/write_result" }
     },
     "warnings": {
-      "description": "What --suggest dropped or could not do, plus unapplied_migrations with --d1. Empty without --suggest and without an unapplied migration.",
       "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["code", "message"],
-        "properties": {
-          "code": {
-            "enum": [
-              "suggest_query_skipped",
-              "suggestion_rejected",
-              "suggestions_truncated",
-              "no_suggestions",
-              "suggest_failed",
-              "unapplied_migrations"
-            ]
-          },
-          "message": { "type": "string", "minLength": 1 }
-        }
-      }
+      "items": { "$ref": "#/$defs/warning" }
     },
-    "sql_warnings": {
-      "description": "Always emitted, and can be empty. One entry per SQL finding, in query order and then in finding order. Each SELECT is linted once, before any candidate. The embedded comparison objects under results and writes omit the key (the same rule as seed_data). Advisory: it never changes the verdict, recommended, a count, or the exit code.",
-      "type": "array",
-      "items": { "$ref": "#/$defs/query_sql_warning" }
-    }
+    "local_measurement_note": { "type": "string" }
   },
   "$defs": {
-    "query_sql_warning": {
+    "candidate": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["query", "code", "severity", "message", "line", "column", "plan_checked"],
+      "required": ["candidate", "status", "counts", "size_increase_bytes"],
       "properties": {
-        "query": {
-          "description": "The manifest select string, or the SELECT path argument for a one-SELECT --suggest.",
-          "type": "string"
+        "candidate": { "type": "string" },
+        "status": { "enum": ["compared", "index_rejected", "index_timeout"] },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["improved", "no_effect", "regressed", "mismatch", "not_judged", "timeout"],
+          "properties": {
+            "improved": { "type": "integer", "minimum": 0 },
+            "no_effect": { "type": "integer", "minimum": 0 },
+            "regressed": { "type": "integer", "minimum": 0 },
+            "mismatch": { "type": "integer", "minimum": 0 },
+            "not_judged": { "type": "integer", "minimum": 0 },
+            "timeout": { "type": "integer", "minimum": 0 }
+          }
         },
-        "code": {
-          "description": "function_on_column, leading_wildcard_like, or_across_columns, large_offset, order_by_random, or select_star.",
-          "type": "string"
-        },
-        "severity": { "enum": ["warning", "info"] },
-        "message": { "type": "string" },
-        "line": { "type": "integer", "minimum": 1 },
-        "column": { "type": "integer", "minimum": 1 },
-        "plan_checked": { "type": "boolean" }
+        "size_increase_bytes": { "type": "integer" }
       }
     },
-    "summary": {
+    "query_result": {
       "type": "object",
       "additionalProperties": true,
       "required": [
+        "query",
         "candidate",
-        "source",
-        "index_sql_text",
-        "status",
-        "failure",
-        "improved",
-        "no_effect",
-        "needs_check",
-        "mismatch",
-        "incomparable",
-        "timeout",
-        "not_judged",
-        "size_increase"
+        "verdict",
+        "result",
+        "variant_only",
+        "baseline_rows_read",
+        "variant_rows_read",
+        "reasons"
       ],
-      "properties": {
-        "candidate": {
-          "description": "The manifest index_sql string, suggested:N when --suggest proposed the index, or the --migration path.",
-          "type": "string"
-        },
-        "source": { "enum": ["manifest", "suggested", "migration"] },
-        "index_sql_text": {
-          "description": "The SQL text. For a manifest candidate, the contents of its file. For --migration, the contents of the migration file.",
-          "type": "string"
-        },
-        "status": { "enum": ["compared", "index_rejected", "index_timeout"] },
-        "failure": {
-          "description": "Null when the candidate was compared. Otherwise the reason the index was not built.",
-          "anyOf": [
-            { "type": "null" },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["code", "message"],
-              "properties": {
-                "code": { "enum": ["index_rejected", "index_timeout"] },
-                "message": { "type": "string", "minLength": 1 }
-              }
-            }
-          ]
-        },
-        "improved": { "type": ["integer", "null"], "minimum": 0 },
-        "no_effect": { "type": ["integer", "null"], "minimum": 0 },
-        "needs_check": {
-          "description": "In a --migration run this counts the queries whose embedded comparison verdict is regressed.",
-          "type": ["integer", "null"],
-          "minimum": 0
-        },
-        "mismatch": { "type": ["integer", "null"], "minimum": 0 },
-        "incomparable": { "type": ["integer", "null"], "minimum": 0 },
-        "timeout": { "type": ["integer", "null"], "minimum": 0 },
-        "not_judged": {
-          "description": "Queries that only the variant could run because the migration added the column or table. Each has verdict not-judged in its embedded comparison. The count does not affect recommended or the exit code.",
-          "type": ["integer", "null"],
-          "minimum": 0
-        },
-        "size_increase": {
-          "description": "Variant minus baseline in bytes. Signed. The file size for manifest and suggested candidates; the bytes in use for a --migration run, so a dropped index reports the freed bytes as a negative number. Null when the change was not applied.",
-          "type": ["integer", "null"]
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": { "status": { "const": "compared" } },
-            "required": ["status"]
-          },
-          "then": {
-            "properties": {
-              "failure": { "type": "null" },
-              "improved": { "type": "integer" },
-              "no_effect": { "type": "integer" },
-              "needs_check": { "type": "integer" },
-              "mismatch": { "type": "integer" },
-              "incomparable": { "type": "integer" },
-              "timeout": { "type": "integer" },
-              "not_judged": { "type": "integer" },
-              "size_increase": { "type": "integer" }
-            }
-          },
-          "else": {
-            "properties": {
-              "failure": { "type": "object" },
-              "improved": { "type": "null" },
-              "no_effect": { "type": "null" },
-              "needs_check": { "type": "null" },
-              "mismatch": { "type": "null" },
-              "incomparable": { "type": "null" },
-              "timeout": { "type": "null" },
-              "not_judged": { "type": "null" },
-              "size_increase": { "type": "null" }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": { "status": { "const": "index_rejected" } },
-            "required": ["status"]
-          },
-          "then": {
-            "properties": {
-              "failure": {
-                "properties": { "code": { "const": "index_rejected" } }
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": { "status": { "const": "index_timeout" } },
-            "required": ["status"]
-          },
-          "then": {
-            "properties": {
-              "failure": {
-                "properties": { "code": { "const": "index_timeout" } }
-              }
-            }
-          }
-        }
-      ]
-    },
-    "write": {
-      "type": "object",
-      "additionalProperties": true,
-      "required": ["write", "candidate", "status", "comparison"],
-      "properties": {
-        "write": { "type": "string" },
-        "candidate": {
-          "description": "The --migration path.",
-          "type": "string"
-        },
-        "status": { "enum": ["compared", "variant_timeout"] },
-        "comparison": {
-          "description": "The schema_version 2 comparison object with statement write, or null when the variant run reached the time limit. A write the baseline cannot run before the migration has baseline null and verdict not-judged.",
-          "anyOf": [
-            { "type": "null" },
-            { "$ref": "qenome-report.schema.json" }
-          ]
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": { "status": { "const": "compared" } },
-            "required": ["status"]
-          },
-          "then": {
-            "properties": {
-              "comparison": { "$ref": "qenome-report.schema.json" }
-            }
-          },
-          "else": {
-            "properties": {
-              "comparison": { "type": "null" }
-            }
-          }
-        }
-      ]
-    },
-    "result": {
-      "type": "object",
-      "additionalProperties": true,
-      "required": ["query", "candidate", "status", "comparison"],
       "properties": {
         "query": { "type": "string" },
         "candidate": { "type": "string" },
-        "status": { "enum": ["compared", "variant_timeout"] },
-        "comparison": {
-          "description": "The schema_version 2 comparison object, or null when the variant SELECT reached the time limit. A variant-only migration query has baseline null and verdict not-judged.",
-          "anyOf": [
-            { "type": "null" },
-            { "$ref": "qenome-report.schema.json" }
-          ]
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": { "status": { "const": "compared" } },
-            "required": ["status"]
-          },
-          "then": {
-            "properties": {
-              "comparison": { "$ref": "qenome-report.schema.json" }
-            }
-          },
-          "else": {
-            "properties": {
-              "comparison": { "type": "null" }
-            }
-          }
-        }
-      ]
+        "verdict": { "enum": ["improved", "no-effect", "regressed", "mismatch", "not-judged"] },
+        "result": { "enum": ["match", "mismatch", "incomparable"] },
+        "variant_only": { "type": "boolean" },
+        "baseline_rows_read": { "type": ["integer", "null"] },
+        "variant_rows_read": { "type": "integer" },
+        "reasons": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "writes_summary": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "count",
+        "improved",
+        "no_effect",
+        "regressed",
+        "mismatch",
+        "not_judged",
+        "max_increase_percent",
+        "any_unbounded_increase",
+        "exceeded_limit_count",
+        "any_write_count_incomplete",
+        "write_rollback_note"
+      ],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "improved": { "type": "integer", "minimum": 0 },
+        "no_effect": { "type": "integer", "minimum": 0 },
+        "regressed": { "type": "integer", "minimum": 0 },
+        "mismatch": { "type": "integer", "minimum": 0 },
+        "not_judged": { "type": "integer", "minimum": 0 },
+        "max_increase_percent": { "type": ["number", "null"] },
+        "any_unbounded_increase": { "type": "boolean" },
+        "exceeded_limit_count": { "type": "integer", "minimum": 0 },
+        "any_write_count_incomplete": { "type": "boolean" },
+        "write_count_incomplete_note": { "type": "string" },
+        "write_rollback_note": { "type": "string" }
+      }
+    },
+    "write_result": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "write",
+        "candidate",
+        "verdict",
+        "result",
+        "variant_only",
+        "baseline_rows_read",
+        "variant_rows_read",
+        "baseline_rows_written",
+        "variant_rows_written",
+        "reasons"
+      ],
+      "properties": {
+        "write": { "type": "string" },
+        "candidate": { "type": "string" },
+        "verdict": { "enum": ["improved", "no-effect", "regressed", "mismatch", "not-judged"] },
+        "result": { "enum": ["match", "mismatch", "incomparable"] },
+        "variant_only": { "type": "boolean" },
+        "baseline_rows_read": { "type": ["integer", "null"] },
+        "variant_rows_read": { "type": "integer" },
+        "baseline_rows_written": { "type": ["integer", "null"] },
+        "variant_rows_written": { "type": "integer" },
+        "write_count_incomplete": { "type": "boolean" },
+        "exceeded_limit": { "type": "boolean" },
+        "reasons": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      }
     }
   }
 }

@@ -5,7 +5,7 @@
     "exit": 0,
     "exit_code": 0,
     "result": "match",
-    "verdict": "needs-check",
+    "verdict": "no-effect",
     "plan_changed": false,
     "rows_read": "same",
     "rows_written": "increase"

@@ -6,7 +6,6 @@
     "exit_code": 0,
     "result": "match",
     "verdict": "no-effect",
-    "plan_changed": false,
     "rows_read": "same",
     "writes": [
       {
@@ -21,7 +20,7 @@
       "counts": {
         "improved": 0,
         "no_effect": 1,
-        "needs_check": 0
+        "regressed": 0
       }
     }
   }

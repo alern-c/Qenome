@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Qenome is a Zig CLI that compares the change one candidate `CREATE INDEX` makes to a single local SQLite `SELECT`. `README.md` and the pages under `docs/` are the source of truth for usage, output and exit codes. This file holds the rules that every AI tool follows, one line each, and links to the page that explains each one.
+Qenome is a Rust CLI that compares the change a candidate `CREATE INDEX` or migration makes to local SQLite or Cloudflare D1 queries. `README.md` and the pages under `docs/` are the source of truth for usage, output and exit codes. This file holds the rules that every AI tool follows, one line each, and links to the page that explains each one.
 
 ## Language
 
@@ -8,8 +8,9 @@ Commit messages, PR titles and bodies, issues, CHANGELOG and code comments are w
 
 ## Build and test
 
-- Build with `zig build` and test with `zig build test`.
-- The Zig version is pinned by `minimum_zig_version` in `build.zig.zon` (currently 0.17.1); the checks fail when `zig version` differs.
+- Build with `cargo build` and test with `cargo test`.
+- Format with `cargo fmt` and lint with `cargo clippy --all-targets -- -D warnings`.
+- The Rust toolchain is pinned in `rust-toolchain.toml` (currently `1.100.0`); the checks fail when `rustc --version` differs.
 
 ## Checks before you finish
 
@@ -24,24 +25,22 @@ Commit messages, PR titles and bodies, issues, CHANGELOG and code comments are w
 
 1. Problem (PR section 1): who is affected, what goes wrong, what happens if it is left alone, and one branch per issue from an up-to-date `origin/main`, named `<type>/<short-name>` (feat, fix, docs, test, refactor, perf, build, ci or chore; no issue number).
 2. Approaches (PR section 3): the approaches really considered, compared on the same points, starting with whether each solves the problem; a purely mechanical change says why there is no comparison.
-3. Implement (PR section 2): a failing Zig test or accuracy case first for a behaviour change, golden regeneration for an intended output change, no mixed behaviour and structural change, stay in scope, and the README/CHANGELOG rules.
+3. Implement (PR section 2): a failing Rust test or accuracy case first for a behaviour change, golden regeneration for an intended output change, no mixed behaviour and structural change, stay in scope, and the README/CHANGELOG rules.
 4. Verify (PR section 4): try the approaches or say why not, record each result and why the chosen one won; a change to CLI behaviour or output, `npm/` or `skills/` attaches a PNG of the output, two for before/after, or a GIF when the screen moves, and does not commit it.
 5. Check (PR section 6): run `python3 scripts/check_all.py`, then reread `git diff origin/main...HEAD`.
 6. Commit and PR: Conventional Commits `<type>(<scope>): <summary>` in English, one logical change per commit, commit only the files the change needs; merge `origin/main` to update, no rebase or force-push; PR title in Conventional Commits, body from the template with the six headings verbatim, `Closes #<n>` at the end of section 2.
 
-The `pr-format` check in CI enforces the PR title and body on every pull request.
-
-The details, including every evidence rule, are in [the workflow](CONTRIBUTING.md#workflow).
+The `pr-format` check in CI enforces the PR title and body on every pull request. The details, including every evidence rule, are in [the workflow](CONTRIBUTING.md#workflow).
 
 ## Dependencies
 
-- Code (Zig in `src/`, Python in `scripts/`, JavaScript in `npm/`) uses only each language's standard library. The only external code the program uses is SQLite, vendored in `vendor/sqlite3/`. The only other allowed code is the development tools used by the checks (ruff and mypy, in the `dev` group of `pyproject.toml`).
+- Rust code in `src/` and `build.rs` uses only the standard library plus the approved minimal crates in `Cargo.toml` (`cc`, `serde`, `serde_json`, `lexopt`) and SQLite vendored in `vendor/sqlite3/`. Python in `scripts/` and JavaScript in `npm/` use only each language's standard library, plus `ruff` and `mypy` in the `dev` group of `pyproject.toml`.
 - Ask a human for approval before adding any other dependency.
 
 ## Architecture
 
-- The dependency order, the folder table and the plans are in [docs/architecture.md](docs/architecture.md). The source of truth is `scripts/check_architecture.py`; add every new file or folder to its tables.
-- The contract values are defined only in `src/contract/values.zig`; a second definition, including a second copy of a code string, fails the check.
+- The dependency order and the folder table are in [docs/architecture.md](docs/architecture.md). The source of truth is `scripts/check_architecture.py`; add every new file or folder to its tables.
+- The contract values (`SCHEMA_VERSION`, `ExitCode`, `CommandName`, `Verdict`, warning codes) are defined only in `src/contract.rs`; a second definition fails the check.
 
 ## Documentation
 
@@ -51,7 +50,7 @@ The details, including every evidence rule, are in [the workflow](CONTRIBUTING.m
 
 ## npm
 
-- Only `.version` in `build.zig.zon` carries the npm version. Keep `version` at `0.0.0` and `private` at `true` in `npm/*/package.json`.
+- Only `version` in `Cargo.toml` carries the npm version. Keep `version` at `0.0.0` and `private` at `true` in `npm/*/package.json`.
 - The publish steps are in [docs/npm.md](docs/npm.md).
 
 ## CLAUDE.md

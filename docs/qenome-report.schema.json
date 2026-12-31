@@ -1,12 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "qenome-report.schema.json",
-  "title": "Qenome comparison report (schema_version 2)",
-  "description": "Stdout object after a comparison. Timing evidence and warnings are emitted. SQLite detail fields remain reserved. See docs/json.md.",
+  "title": "Qenome comparison report (schema_version 3)",
+  "description": "Stdout object after qenome compare. See docs/json.md.",
   "type": "object",
   "additionalProperties": true,
   "required": [
     "schema_version",
+    "command",
+    "ok",
     "exit_code",
     "statement",
     "verdict",
@@ -19,32 +21,25 @@
     "baseline",
     "variant",
     "timing",
+    "warnings",
     "size_bytes",
     "inputs",
     "environment",
+    "local_measurement_note",
     "measurement",
-    "binds",
-    "warnings"
+    "binds"
   ],
   "properties": {
-    "schema_version": { "const": 2 },
-    "exit_code": {
-      "description": "A variant-only --migration comparison writes 0 and does not change the batch exit code.",
-      "enum": [0, 3, 4]
-    },
-    "statement": {
-      "description": "select for a SELECT comparison, write for an INSERT, UPDATE, DELETE, or REPLACE comparison.",
-      "enum": ["select", "write"]
-    },
+    "schema_version": { "const": 3 },
+    "command": { "enum": ["compare", "suggest", "migration"] },
+    "ok": { "type": "boolean" },
+    "exit_code": { "enum": [0, 3, 4, 6] },
+    "statement": { "enum": ["select", "write"] },
     "verdict": {
-      "description": "regressed appears only in a --migration batch: the rows match but the migration made the query read or write more rows. not-judged also covers a variant-only --migration query whose baseline cannot prepare it, and a --write comparison that was not run.",
-      "enum": ["improved", "no-effect", "needs-check", "regressed", "not-judged"]
+      "enum": ["improved", "no-effect", "regressed", "mismatch", "not-judged"]
     },
     "verdict_reasons": { "type": "array", "items": { "type": "string" } },
-    "result": {
-      "description": "A variant-only --migration query is incomparable: there is no baseline result to compare.",
-      "enum": ["match", "mismatch", "incomparable"]
-    },
+    "result": { "enum": ["match", "mismatch", "incomparable"] },
     "row_order": { "enum": ["same", "differs", "not-applicable"] },
     "result_reasons": {
       "type": "array",
@@ -69,137 +64,93 @@
         "variant_only_examples": { "type": "array" }
       }
     },
-    "plan_changed": {
-      "description": "The query plan text differs. True for a variant-only --migration query, which has no baseline plan.",
-      "type": "boolean"
-    },
+    "plan_changed": { "type": "boolean" },
     "baseline": {
-      "description": "Null only for a variant-only --migration query: the migration added the column or table, so the baseline cannot prepare the SELECT.",
       "anyOf": [
         { "$ref": "#/$defs/side" },
         { "type": "null" }
       ]
     },
     "variant": { "$ref": "#/$defs/side" },
+    "write_increase": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["baseline", "variant", "delta", "percent", "exceeded_limit"],
+      "properties": {
+        "baseline": { "type": "integer" },
+        "variant": { "type": "integer" },
+        "delta": { "type": "integer" },
+        "percent": { "type": ["number", "null"] },
+        "exceeded_limit": { "type": "boolean" }
+      }
+    },
+    "write_count_incomplete": { "type": "boolean" },
+    "write_count_incomplete_note": { "type": "string" },
+    "write_rollback_note": { "type": "string" },
+    "allowed_small_tables": { "type": "array", "items": { "type": "string" } },
     "timing": {
-      "description": "Null when not timed. Timing evidence is reference only and does not change the row verdict.",
       "anyOf": [
-        {
-          "type": "null"
-        },
+        { "type": "null" },
         {
           "type": "object",
           "additionalProperties": true,
           "required": [
             "rounds",
-            "variant_faster_rounds",
-            "ratio",
-            "baseline",
-            "variant",
             "noise_band",
             "confidence_interval",
             "median_difference_ns",
             "effect",
-            "unavailable_reason"
+            "unavailable_reason",
+            "variant_faster_rounds",
+            "ratio",
+            "baseline",
+            "variant"
           ],
           "properties": {
-            "rounds": {
-              "type": "integer"
-            },
-            "variant_faster_rounds": {
-              "type": "integer"
-            },
-            "ratio": {
-              "type": [
-                "number",
-                "null"
-              ]
-            },
-            "baseline": {
-              "$ref": "#/$defs/timeStats"
-            },
-            "variant": {
-              "$ref": "#/$defs/timeStats"
-            },
+            "rounds": { "type": "integer" },
+            "variant_faster_rounds": { "type": "integer" },
+            "ratio": { "type": ["number", "null"] },
+            "baseline": { "$ref": "#/$defs/timeStats" },
+            "variant": { "$ref": "#/$defs/timeStats" },
             "noise_band": {
               "type": "object",
-              "required": [
-                "method",
-                "pairs",
-                "threshold_ns"
-              ],
+              "required": ["method", "pairs", "threshold_ns"],
               "properties": {
-                "method": {
-                  "const": "baseline-aa-absolute-difference-p95"
-                },
-                "pairs": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "threshold_ns": {
-                  "type": "integer",
-                  "minimum": 0
-                }
+                "method": { "const": "baseline-aa-absolute-difference-p95" },
+                "pairs": { "type": "integer", "minimum": 1 },
+                "threshold_ns": { "type": "integer", "minimum": 0 }
               }
             },
             "confidence_interval": {
               "anyOf": [
-                {
-                  "type": "null"
-                },
+                { "type": "null" },
                 {
                   "type": "object",
-                  "required": [
-                    "method",
-                    "level",
-                    "coverage",
-                    "lower_ns",
-                    "upper_ns"
-                  ],
+                  "required": ["method", "level", "coverage", "lower_ns", "upper_ns"],
                   "properties": {
-                    "method": {
-                      "const": "paired-sign-median"
-                    },
-                    "level": {
-                      "const": 0.95
-                    },
-                    "coverage": {
-                      "type": "number",
-                      "minimum": 0.95,
-                      "maximum": 1
-                    },
-                    "lower_ns": {
-                      "type": "number"
-                    },
-                    "upper_ns": {
-                      "type": "number"
-                    }
+                    "method": { "const": "paired-sign-median" },
+                    "level": { "const": 0.95 },
+                    "coverage": { "type": "number", "minimum": 0.95, "maximum": 1 },
+                    "lower_ns": { "type": "number" },
+                    "upper_ns": { "type": "number" }
                   }
                 }
               ]
             },
-            "median_difference_ns": {
-              "type": "number"
-            },
+            "median_difference_ns": { "type": "number" },
             "effect": {
-              "enum": [
-                "faster",
-                "slower",
-                "no-difference",
-                "insufficient-samples"
-              ]
+              "enum": ["faster", "slower", "no-difference", "insufficient-samples"]
             },
             "unavailable_reason": {
-              "enum": [
-                null,
-                "too-few-rounds",
-                "zero-duration",
-                "no-observed-variation"
-              ]
+              "enum": [null, "too-few-rounds", "zero-duration", "no-observed-variation"]
             }
           }
         }
       ]
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/warning" }
     },
     "size_bytes": {
       "type": "object",
@@ -226,14 +177,7 @@
         "index_sql": { "type": "string" }
       }
     },
-    "environment": {
-      "type": "object",
-      "additionalProperties": true,
-      "required": ["qenome_version", "sqlite_version", "sqlite_source_id", "zig_version", "build_mode", "os", "arch", "work_dir_parent"]
-    },
-    "d1": { "type": "object", "additionalProperties": true },
     "seed_data": {
-      "description": "Present only with --seed-data.",
       "type": "object",
       "additionalProperties": false,
       "required": ["path", "seed", "rows", "tables"],
@@ -255,27 +199,24 @@
         }
       }
     },
-    "measurement": { "type": "object", "additionalProperties": true },
-    "binds": { "type": "array" },
-    "warnings": {
-      "description": "Always emitted; advisory checks on the candidate index table in the baseline snapshot and on the variant plan.",
-      "type": "array",
-      "items": { "$ref": "#/$defs/warning" }
-    },
-    "sql_warnings": {
-      "description": "Emitted in the standalone comparison and in a --scale step comparison. Advisory findings about the SQL text; they never change the verdict or the exit code. A comparison embedded under results or writes in a batch or --suggest report omits this key; the batch object holds one list with query on each entry.",
-      "type": "array",
-      "items": { "$ref": "#/$defs/sql_warning" }
-    },
-    "sqlite": {
-      "description": "Reserved. Not emitted yet. Read environment.sqlite_version until bundled_version exists.",
+    "environment": {
       "type": "object",
       "additionalProperties": true,
-      "properties": {
-        "bundled_version": { "type": "string" },
-        "db_header_version": { "type": "string" }
-      }
-    }
+      "required": [
+        "qenome_version",
+        "sqlite_version",
+        "sqlite_source_id",
+        "rust_version",
+        "build_mode",
+        "os",
+        "arch",
+        "work_dir_parent"
+      ]
+    },
+    "d1": { "type": "object", "additionalProperties": true },
+    "local_measurement_note": { "type": "string" },
+    "measurement": { "type": "object", "additionalProperties": true },
+    "binds": { "type": "array" }
   },
   "$defs": {
     "side": {
@@ -286,26 +227,9 @@
         "rows": { "type": "integer" },
         "plan": { "type": "array" },
         "counters": { "$ref": "#/$defs/counters" },
-        "changes": {
-          "description": "Present only for --write: sqlite3_changes for the statement (trigger and foreign-key changes excluded).",
-          "type": "integer"
-        },
-        "total_changes": {
-          "description": "Present only for --write: the difference of sqlite3_total_changes (trigger and foreign-key changes included).",
-          "type": "integer"
-        },
-        "executions": {
-          "description": "Present only for --write: the rolled-back executions per copy.",
-          "type": "integer"
-        },
-        "rows_read": {
-          "description": "Not emitted at this level. The implemented field is counters.rows_read.",
-          "type": "integer"
-        },
-        "rows_written": {
-          "description": "Not emitted at this level. The implemented field is counters.rows_written.",
-          "type": "integer"
-        }
+        "changes": { "type": "integer" },
+        "total_changes": { "type": "integer" },
+        "executions": { "type": "integer" }
       }
     },
     "counters": {
@@ -338,27 +262,8 @@
       "additionalProperties": true,
       "required": ["code", "message"],
       "properties": {
-        "code": {
-          "description": "no_analyze_stats, data_too_small, bind_dependent_partial_index, or unapplied_migrations.",
-          "type": "string"
-        },
+        "code": { "type": "string" },
         "message": { "type": "string" }
-      }
-    },
-    "sql_warning": {
-      "type": "object",
-      "additionalProperties": true,
-      "required": ["code", "severity", "message", "line", "column", "plan_checked"],
-      "properties": {
-        "code": {
-          "description": "function_on_column, leading_wildcard_like, or_across_columns, large_offset, order_by_random, or select_star.",
-          "type": "string"
-        },
-        "severity": { "enum": ["warning", "info"] },
-        "message": { "type": "string" },
-        "line": { "type": "integer", "minimum": 1 },
-        "column": { "type": "integer", "minimum": 1 },
-        "plan_checked": { "type": "boolean" }
       }
     }
   }

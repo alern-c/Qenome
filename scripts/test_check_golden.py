@@ -82,12 +82,48 @@ def main():
 
     names = [case.name for case in checker.CASES]
     expect("every case has a unique name", len(names) == len(set(names)), names)
-    expect("every case uses the fixture", all(case.argv()[0] == checker.FIXTURE for case in checker.CASES), names)
+    expect(
+        "every case uses a v3 subcommand and the fixture",
+        all(case.argv()[0] in ("compare", "suggest") and case.argv()[1] == checker.FIXTURE for case in checker.CASES),
+        names,
+    )
     for name in names:
         path = os.path.join(ROOT, checker.GOLDEN_DIR, name)
         expect("the golden file exists: " + name, os.path.isfile(path), path)
 
     expect("an unknown argument is refused", checker.main(["check_golden.py", "--unknown"]) == 2, "accepted")
+    expect("a missing --binary value is refused", checker.main(["check_golden.py", "--binary"]) == 2, "accepted")
+    expect("a missing --case value is refused", checker.main(["check_golden.py", "--case"]) == 2, "accepted")
+    expect("an unknown --case is refused", checker.main(["check_golden.py", "--case", "missing.json"]) == 2, "accepted")
+
+    zig_env = '{\n  "zig_version": "0.17.1",\n  "nested": "{\\"zig_version\\": \\"0.17.1\\"}"\n}\n'
+    rust_env = '{\n  "rust_version": "1.100.0",\n  "nested": "{\\"rust_version\\": \\"1.100.0\\"}"\n}\n'
+    expect(
+        "zig_version and rust_version normalize identically",
+        checker.normalize_compiler(zig_env) == checker.normalize_compiler(rust_env),
+        (checker.normalize_compiler(zig_env), checker.normalize_compiler(rust_env)),
+    )
+    expect(
+        "normalized compiler uses compiler_version placeholder",
+        '"compiler_version": "<compiler-version>"' in checker.normalize_compiler(rust_env),
+        checker.normalize_compiler(rust_env),
+    )
+
+    try:
+        checker.binary_path(ROOT, "/nonexistent/qenome")
+    except checker.Unusable as missing_binary:
+        expect("a missing --binary override is unusable", "no binary" in str(missing_binary), str(missing_binary))
+    else:
+        expect("a missing --binary override is unusable", False, "no error")
+    expect(
+        "an existing --binary override is accepted",
+        checker.binary_path(ROOT, CHECKER) == os.path.abspath(CHECKER),
+        "rejected",
+    )
+    selected_cases = checker.select_cases(["single.json"])
+    expect(
+        "select_cases filters by case name", [item.name for item in selected_cases] == ["single.json"], selected_cases
+    )
 
     if FAILURES:
         print("test_check_golden: " + str(len(FAILURES)) + " failure(s): " + ", ".join(FAILURES))

@@ -12,23 +12,26 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
-      - name: Read the runner CPU model for the Zig cache key
-        id: cpu_model
+      - name: Read Rust toolchain version
+        id: rust-toolchain
+        shell: bash
         run: |
-          model="$(grep -m1 '^model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^[[:space:]]*//' || true)"
-          echo "Runner CPU model: ${model:-unknown}"
-          cache_key="$(printf '%s' "$model" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')"
-          echo "Zig cache key component: ${cache_key:-unknown}"
-          printf 'cache_key=%s\n' "${cache_key:-unknown}" >> "$GITHUB_OUTPUT"
+          channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Zig (resolved from build.zig.zon)
-        uses: mlugg/setup-zig@v2
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
         with:
-          cache-key: ${{ steps.cpu_model.outputs.cache_key }}
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
@@ -41,26 +44,29 @@ jobs:
 
   skill-examples:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
-      - name: Read the runner CPU model for the Zig cache key
-        id: cpu_model
+      - name: Read Rust toolchain version
+        id: rust-toolchain
+        shell: bash
         run: |
-          model="$(grep -m1 '^model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^[[:space:]]*//' || true)"
-          echo "Runner CPU model: ${model:-unknown}"
-          cache_key="$(printf '%s' "$model" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')"
-          echo "Zig cache key component: ${cache_key:-unknown}"
-          printf 'cache_key=%s\n' "${cache_key:-unknown}" >> "$GITHUB_OUTPUT"
+          channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Zig (resolved from build.zig.zon)
-        uses: mlugg/setup-zig@v2
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
         with:
-          cache-key: ${{ steps.cpu_model.outputs.cache_key }}
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
 
       - name: Build qenome
-        run: zig build
+        run: cargo build
 
       - name: Run the skill examples
         run: python3 scripts/check_skill_examples.py

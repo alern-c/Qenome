@@ -5,10 +5,10 @@
     "1:int:7"
   ],
   "expect": {
-    "exit": 0,
-    "exit_code": 0,
+    "exit": 4,
+    "exit_code": 4,
     "result": "match",
-    "verdict": "improved",
+    "verdict": "not-judged",
     "plan_changed": true,
     "rows_read": {
       "direction": "decrease",
@@ -25,11 +25,11 @@
     },
     "human": {
       "contains": [
-        "verdict       improved",
+        "verdict       not-judged",
         "data_too_small:",
         "events has 500 rows, fewer than 1000 rows",
-        "A full scan",
-        "--scale 1000,10000"
+        "--seed-data",
+        "--allow-small-table events"
       ],
       "excludes": [
         "error:"

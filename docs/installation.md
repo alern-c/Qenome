@@ -19,7 +19,7 @@ npx qenome --version
 
 Install it once if you run Qenome often; use `npx qenome` for a one-off check on a D1 project. When the binary is not on your `PATH`, replace `qenome` with `npx qenome` in the examples.
 
-The package is a small launcher plus one optional binary for the machine you are on (`@qenome-cli/linux-x64`, `@qenome-cli/linux-arm64`, `@qenome-cli/darwin-x64`, or `@qenome-cli/darwin-arm64`). The version is `.version` in `build.zig.zon`, and [docs/npm.md](npm.md) covers how the packages are built and published. Windows is not an npm target: use the prebuilt binaries below.
+The package is a small launcher plus one optional binary for the machine you are on (`@qenome-cli/linux-x64`, `@qenome-cli/linux-arm64`, `@qenome-cli/darwin-x64`, or `@qenome-cli/darwin-arm64`). The version is `version` in `Cargo.toml`, and [docs/npm.md](npm.md) covers how the packages are built and published. Windows is not an npm target: use the prebuilt binaries below.
 
 ## Prebuilt binaries (GitHub Releases)
 
@@ -75,4 +75,4 @@ If macOS refuses to run the binary because it is not notarized, allow it in Syst
 
 ## From source
 
-To build the binary from source, follow [Build from source](../CONTRIBUTING.md#build-from-source). It needs Zig 0.17.1; SQLite is vendored, so no system SQLite is needed.
+To build the binary from source, follow [Build from source](../CONTRIBUTING.md#build-from-source). It needs the Rust toolchain pinned in `rust-toolchain.toml` (currently `1.100.0`) and a C compiler; SQLite is vendored, so no system SQLite is needed.

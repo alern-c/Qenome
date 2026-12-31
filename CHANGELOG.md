@@ -7,11 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Subcommand-based CLI v3 interface: `compare` (single SELECT, `--write`, and `--manifest`), `suggest`, `rank`, `audit`, `migration`, `record`, and `skill` (`install` / `status`).
+- Unified JSON v3 envelope (`schema_version` 3, `command`, `ok`, `exit_code`) across all commands, with updated JSON Schemas under `docs/`.
+- `--allow-small-table TABLE` to opt in to judging tables with fewer than 1,000 rows, `--max-write-increase` to enforce write-amplification limits as `regressed` (exit `6`), and `write_count_incomplete: true` when an index-drop write comparison cannot count secondary-index deletes.
+
 ### Changed
 
+- Reimplemented Qenome in Rust (pinned in `rust-toolchain.toml`) compiling the vendored SQLite 3.54.1 amalgamation via `build.rs` and `cc`, using only minimal crates (`cc`, `serde`, `serde_json`, `lexopt`), and removed all Zig build and source files.
+- Switched CI quality checks, architecture checks (`scripts/check_architecture.py`), comment checks, release builds, and npm packaging (`scripts/stage_npm.py --binaries-dir`) to Rust with native OS runner matrices and `Cargo.toml` as the single version source.
+- Unified verdict values to five labels (`improved`, `no-effect`, `regressed`, `mismatch`, `not-judged`), replacing `needs-check` with `regressed` (exit `6`) when a write threshold is exceeded or rows read increase, and returning `not-judged` (exit `4`) when a target table has fewer than 1,000 rows without `--seed-data` or `--allow-small-table`.
+- Legacy v0.4.x flag-style invocations (`--db`, `--batch`, `--suggest`, `--rank`, `--audit-indexes`, `--migration`, `--record`, `--scale`, `--format kv`) now exit `2` with a migration hint naming the v3 subcommand.
 - The bundled SQLite amalgamation is now 3.54.1, the same version D1's local engine runs (the workerd in wrangler 4.169.0), so `--db` and `--d1` compare on the same SQLite version. The `--suggest` expert files and the workerd row-count patch are updated with it; `vendor/sqlite3/PROVENANCE.txt` and `NOTICE` record the new release and hashes. The plan text and the row counts are unchanged in the accuracy corpus and the goldens; `sqlite_version`, `sqlite_source_id`, `d1.sqlite_version`, and the usage text name 3.54.1.
 - A `--suggest` run on a database whose schema SQLite 3.54.1 reads as malformed now stops when the database is copied with `snapshot_failed` (exit `1`), before the schema preflight that reported `suggest_schema_rejected`. The snapshot error escapes control characters. The preflight still rejects an expert virtual table and the other schema entries SQLite can read.
 - Building from source needs Zig 0.17.1 instead of 0.17.0: `minimum_zig_version` in `build.zig.zon`, which CI resolves the exact compiler from and `scripts/check_all.py` compares with `zig version`, and the same version in `AGENTS.md`, `CONTRIBUTING.md`, and `docs/installation.md`. Zig 0.17.1 is a bug fix release for the 0.17 series ([announcement](https://ziglang.org/news/0.17.1-released/)), so no source change was needed, and the binary, the output, the JSON, and the exit statuses stay the same; a source build on 0.17.0 now fails the version check instead of the build.
+
+### Removed
+
+- Removed `--scale`, `--format kv`, static SQL lint warnings (`sql_warnings`, `--no-sql-warnings`, `--ignore-sql-warning`), and `--record` N+1 repeated-shape reporting (`--n-plus-one-threshold`), along with `docs/qenome-scale.schema.json`.
 
 ## [0.4.3] - 2026-11-03
 

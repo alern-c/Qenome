@@ -1,28 +1,18 @@
-batch: 2 queries, 2 candidates
+compare: 2 candidates, 4 query results, 0 write results
 database: testdata/generated/qenome-fixture.db
 sqlite: 3.54.1
 work-dir-parent: <work-dir-parent>
+recommended: cases/improved.index.sql
+summary: SELECT queries improved.
 
-Summary
-  candidate                  status        improved      no-effect     needs-check   mismatch      incomparable  timeout       size increase
-  cases/improved.index.sql   compared      1             1             0             0             0             0             2.07 MiB
-  cases/no-effect.index.sql  compared      0             2             0             0             0             0             2.46 MiB
+Candidates
+  cases/improved.index.sql [compared]  improved=1 no-effect=1 regressed=0 mismatch=0 not-judged=0  size=+2170880 bytes
+  cases/no-effect.index.sql [compared]  improved=0 no-effect=2 regressed=0 mismatch=0 not-judged=0  size=+2584576 bytes
 
-Recommendation: cases/improved.index.sql
+Queries
+  cases/improved.sql -> cases/improved.index.sql  [improved]  rows read: 200000 -> 101
+  cases/no-effect.sql -> cases/improved.index.sql  [no-effect]  rows read: 200000 -> 200000
+  cases/improved.sql -> cases/no-effect.index.sql  [no-effect]  rows read: 200000 -> 200000
+  cases/no-effect.sql -> cases/no-effect.index.sql  [no-effect]  rows read: 200000 -> 200000
 
-Results
-  query                candidate                  result        verdict       rows read
-  cases/improved.sql   cases/improved.index.sql   match         improved      200000 -> 101
-  cases/no-effect.sql  cases/improved.index.sql   match         no-effect     200000 -> 200000
-  cases/improved.sql   cases/no-effect.index.sql  match         no-effect     200000 -> 200000
-  cases/no-effect.sql  cases/no-effect.index.sql  match         no-effect     200000 -> 200000
-
-Warnings
-  cases/improved.index.sql: no_analyze_stats: The candidate index table has no non-empty sqlite_stat1 entry. Test an ANALYZE'd copy with representative data; this check does not run ANALYZE.
-  cases/no-effect.index.sql: no_analyze_stats: The candidate index table has no non-empty sqlite_stat1 entry. Test an ANALYZE'd copy with representative data; this check does not run ANALYZE.
-
-SQL warnings
-  cases/no-effect.sql:1:31: warning: function_on_column: A function or
-    arithmetic on a column in a comparison stops SQLite from using an index on
-    that column. Compare the plain column, or add an expression index for this
-    expression.
+note: Measured on a local sandbox copy; this does not guarantee production D1 latency or billing.

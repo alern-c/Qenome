@@ -1,37 +1,32 @@
 # Architecture
 
-The target dependency order is:
+The dependency order is:
 
-`contract → sqlite → sql → engine → measure → verdict → sandbox → modes → report → cli → main`
+`contract → sqlite → sql → engine → compare → write_runner / seed / suggest → modes → report → cli → main`
 
-A lower layer never imports a higher one. `d1/` and `skill/` are independent components outside the chain: each sits at the rank of the layer it may import, and the layers above that rank may import it. Modes only return report data; only `report/` and `cli/` write to stdout or stderr.
+A lower layer never imports a higher one. `d1/` and `skill/` are independent components outside the main chain: each sits at the rank of the layer it may import, and the layers above that rank may import it. Only `report/`, `modes/`, `skill/`, and `cli/` format stdout or stderr output; `engine/` and `compare/` stay pure data and SQLite operations.
 
-Folders and files that exist now (v0.4.1):
+Folders and files at the crate root (`Cargo.toml`, `build.rs`, `src/`):
 
 | Layer | Path |
 | --- | --- |
-| contract | `src/contract/` |
-| sqlite | `src/sqlite.zig` |
-| sql | `src/sql/` |
-| engine | `src/db.zig`, `src/result.zig` |
-| report | `src/report/` |
-| cli | `src/cli.zig`, `src/cli/` |
-| main | `src/main.zig`, `src/root.zig` |
-| d1 (independent) | `src/d1/` |
-| skill (independent) | `src/skill/` |
+| contract | `src/contract.rs` |
+| sqlite | `src/sqlite.rs` |
+| sql | `src/sql/` (`mod.rs`, `lexer.rs`, `classify.rs`) |
+| engine | `src/engine/` (`mod.rs`, `db.rs`, `result.rs`, `sandbox.rs`, `catalog.rs`, `migration.rs`) |
+| compare | `src/compare/` (`mod.rs`, `pair.rs`, `timing.rs`, `verdict.rs`, `warnings.rs`) |
+| helpers | `src/write_runner.rs`, `src/seed.rs`, `src/suggest.rs` |
+| d1 (independent) | `src/d1/` (`mod.rs`, `config.rs`, `migrations.rs`) |
+| skill (independent) | `src/skill/` (`mod.rs`, `diff.rs`, `skill.rs`) |
+| modes | `src/modes/` (`mod.rs`, `manifest.rs`, `batch.rs`, `rank.rs`, `audit.rs`, `record.rs`, `recommend.rs`) |
+| report | `src/report/` (`mod.rs`, `model.rs`, `format.rs`, `human.rs`, `json.rs`, `time.rs`) |
+| cli | `src/cli/` (`mod.rs`, `args.rs`, `control.rs`, `sql_input.rs`, `suggest_cmd.rs`, `usage_text.rs`) |
+| main | `src/lib.rs`, `src/main.rs` |
 
-The report layer holds `model.zig` (the data the writers take), `format.zig` (counts, durations, sizes, table cells, word forms, text wrapping and the text shared by the writers), `human.zig`, `kv.zig`, `json.zig`, `batch_writes.zig`, `time.zig`, `scale.zig`, `scale_trend.zig` (the growth classes and findings of `--scale`), `suggest_none.zig` (the no-index `--suggest` report) and the six test files next to them. It takes plain data: the header carries `db.BindArg` binds, the D1 fields it prints and the tool version, so it does not import `src/cli/args.zig` or `src/cli/d1.zig`.
+`build.rs` compiles the vendored SQLite amalgamation (`vendor/sqlite3/sqlite3.c` with the Cloudflare D1 row-count patch) and `vendor/sqlite3/sqlite3expert.c` via the `cc` crate and links them statically into the binary. `src/skill/skill.rs` embeds `skills/qenome/SKILL.md` at compile time via `include_str!`.
 
-`src/db.zig` holds the engine. Its tests are split by topic into `src/db_select_tests.zig`, `src/db_plan_tests.zig`, `src/db_snapshot_tests.zig`, `src/db_migration_tests.zig`, `src/db_clue_tests.zig`, `src/db_counter_tests.zig` and `src/db_write_tests.zig`, with the fixtures they share in `src/db_test_support.zig`. The CLI tests use the same pattern: `src/cli/tests.zig` pulls in one `*_tests.zig` file per topic, and `src/cli/tests_support.zig` holds the fixtures they share.
+`src/report/` holds `model.rs` (plain report data), `format.rs` (counts, durations, sizes, escaping, and shared labels), `human.rs`, `json.rs` (the unified `schema_version` 3 writer), and `time.rs`.
 
-`src/cli/scale.zig` runs `--scale`: it scales the seed spec, runs the pair comparison once per step on fresh copies, and hands the steps to `src/report/scale.zig`, which writes them together with the `scale_trend.zig` classification. The step size is checked against the seed limits before a copy is made.
+The source of truth for these boundaries is `scripts/check_architecture.py`; its self-test is `scripts/test_check_architecture.py`. The script owns `APPROVED_FILES` (the only files allowed under `src/`), `LAYERS`, `LAYER_RANK`, `mod`/`use crate::` import rules, `LINE_LIMITS` with `MAX_LINES`, `WRITE_ALLOWED`, cycle checks, and the single-definition check for `src/contract.rs`. Add every new file or folder to those tables; an unclassified file fails the check.
 
-`src/cli/rank.zig` runs `--batch --rank`: it measures every manifest query on the baseline copy and writes the ranked report itself.
-
-The report layer still imports `src/cli/comparison.zig`, `src/cli/timing.zig` and `src/cli/warnings.zig`. They are the measure, verdict and sandbox layers in the target order and move out of `src/cli/` with that work; `PENDING_MOVE_IMPORTS` in `scripts/check_architecture.py` lists them until then. Remove that list when those files move.
-
-Planned next: split `src/db.zig` into `src/engine/*`, move measure, verdict and sandbox out of `src/cli/`, move the remaining D1 code into `src/d1/`, add `src/modes/`, and replace the parsed arguments with a `Command` union.
-
-The source of truth for these boundaries is `scripts/check_architecture.py`; its self-test is `scripts/test_check_architecture.py`. The script owns `APPROVED_FILES` (the only files allowed under `src/`), the import table for every file, `LAYERS` (which layer each folder or file belongs to), `LINE_LIMITS` (the recorded line count of the largest files) with `MAX_LINES` (the cap for a file the table does not list), `WRITE_ALLOWED` with `WRITE_DEBT` (where stdout and stderr may be written), `PENDING_MOVE_IMPORTS` (the temporary lower-layer imports), and the contract values and codes. Add the file or folder to these tables whenever you add one; an unclassified file fails the check.
-
-The contract values (JSON schema versions, exit codes and warning codes) are defined only in `src/contract/values.zig`. Use an import from there; a second definition, including a second copy of a code string, fails the check. `ExitCode` may stay as an alias of the contract type.
+The contract values (`SCHEMA_VERSION`, `ExitCode`, `CommandName`, `Verdict`, warning codes, and standard notes) are defined only in `src/contract.rs`. Import them from `crate::contract`; a second definition fails the check.
