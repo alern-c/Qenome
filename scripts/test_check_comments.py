@@ -564,6 +564,84 @@ def main():
         "a JavaScript line comment",
     )
 
+    code, output = case(
+        create(
+            "rust/src/main.rs",
+            (
+                "fn pick<'a>(value: &'a str) -> &'static str {\n"
+                '    let url = "https://example.com/*";\n'
+                '    let raw = r#"/* not a comment */ // also text"#;\n'
+                '    let bytes = br##"/* still text */"##;\n'
+                "    let slash = '/';\n"
+                "    let escaped = '\\'';\n"
+                "    let _ = (value, url, raw, bytes, slash, escaped);\n"
+                '    "ok"\n'
+                "}\n"
+            ),
+        )
+    )
+    expect_clean("a Rust file with lifetimes, chars, and raw strings passes", code, output)
+
+    code, output = case(create("rust/src/main.rs", "fn main() {}\n// note\n"))
+    expect_rejected(
+        "a Rust line comment fails",
+        code,
+        output,
+        "rust/src/main.rs:2:",
+        "a Rust line comment",
+    )
+
+    code, output = case(create("rust/src/main.rs", "/// doc\nfn main() {}\n"))
+    expect_rejected(
+        "a Rust doc comment fails",
+        code,
+        output,
+        "rust/src/main.rs:1:",
+        "a Rust line comment",
+    )
+
+    code, output = case(create("rust/src/main.rs", "//! inner doc\nfn main() {}\n"))
+    expect_rejected(
+        "a Rust inner doc comment fails",
+        code,
+        output,
+        "rust/src/main.rs:1:",
+        "a Rust line comment",
+    )
+
+    code, output = case(create("rust/src/main.rs", "fn main() { /* outer /* inner */ still outer */ }\n"))
+    expect_rejected(
+        "a nested Rust block comment fails",
+        code,
+        output,
+        "rust/src/main.rs:1:",
+        "a Rust block comment",
+    )
+
+    code, output = case(create("rust/src/main.rs", "fn f<'a>(_x: &'a str) {}\n// trailing after lifetime\n"))
+    expect_rejected(
+        "a Rust comment after a lifetime is not swallowed",
+        code,
+        output,
+        "rust/src/main.rs:2:",
+        "a Rust line comment",
+    )
+
+    code, output = case(create("rust/src/main.rs", "fn main() { let _ = ('\\'', '\\\\', '\\x27', '\\u{2F}'); }\n"))
+    expect_clean("Rust escaped char literals pass", code, output)
+
+    code, output = case(create("rust/src/main.rs", "fn main() { let _ = '\\''; /* note */ }\n"))
+    expect_rejected(
+        "a Rust comment after an escaped quote char literal fails",
+        code,
+        output,
+        "rust/src/main.rs:1:",
+        "a Rust block comment",
+    )
+
+    code, output = case(create("rust/Cargo.lock", "# generated\nversion = 4\n"))
+    expect_clean("an excluded rust/Cargo.lock passes", code, output)
+
     code, output = case(create("data.txt", "{}\n"))
     expect_rejected("an unclassified file fails", code, output, "unclassified-file", "data.txt")
 

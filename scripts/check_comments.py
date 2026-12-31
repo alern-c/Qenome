@@ -45,6 +45,7 @@ EXCLUDED_FILES = [
     "docs/rules.md",
     "docs/usage.md",
     "docs/why-not.md",
+    "rust/Cargo.lock",
     "skills/qenome/SKILL.md",
     "testdata/README.md",
     "testdata/golden/batch.human.txt",
@@ -74,6 +75,7 @@ KINDS_BY_SUFFIX = {
     ".jsonc": "jsonc",
     ".yml": "yaml",
     ".yaml": "yaml",
+    ".rs": "rust",
 }
 
 KINDS_BY_NAME = {
@@ -339,9 +341,130 @@ def scan_hash_lines(text):
     return comments
 
 
+def rust_raw_string_end(text, start):
+    if start > 0 and (text[start - 1].isalnum() or text[start - 1] == "_"):
+        return None
+    if text[start] == "r":
+        cursor = start + 1
+    elif text[start] in ("b", "c") and text[start + 1 : start + 2] == "r":
+        cursor = start + 2
+    else:
+        return None
+    length = len(text)
+    hashes = 0
+    while cursor < length and text[cursor] == "#":
+        hashes += 1
+        cursor += 1
+    if cursor >= length or text[cursor] != '"':
+        return None
+    closing = '"' + ("#" * hashes)
+    found = text.find(closing, cursor + 1)
+    return length if found < 0 else found + len(closing)
+
+
+def rust_string_end(text, start):
+    index = start + 1
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == '"':
+            return index + 1
+        index += 1
+    return length
+
+
+def rust_char_literal_end(text, start):
+    length = len(text)
+    if start + 1 >= length:
+        return None
+    next_char = text[start + 1]
+    if next_char == "\\":
+        if start + 2 >= length or text[start + 2] == "\n":
+            return None
+        index = start + 3
+        while index < length and text[index] != "\n":
+            if text[index] == "'":
+                return index + 1
+            index += 1
+        return None
+    if start + 2 < length and next_char not in ("'", "\n") and text[start + 2] == "'":
+        return start + 3
+    return None
+
+
+def rust_block_comment_end(text, start):
+    index = start + 2
+    length = len(text)
+    depth = 1
+    while index < length and depth > 0:
+        if text.startswith("/*", index):
+            depth += 1
+            index += 2
+            continue
+        if text.startswith("*/", index):
+            depth -= 1
+            index += 2
+            continue
+        index += 1
+    return index
+
+
+def scan_rust(text):
+    comments = []
+    index = 0
+    line = 1
+    column = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in ("r", "b", "c"):
+            raw_end = rust_raw_string_end(text, index)
+            if raw_end is not None:
+                line, column = advance(text, index, raw_end, line, column)
+                index = raw_end
+                continue
+        if char == '"':
+            end = rust_string_end(text, index)
+            line, column = advance(text, index, end, line, column)
+            index = end
+            continue
+        if char == "'":
+            char_end = rust_char_literal_end(text, index)
+            if char_end is not None:
+                line, column = advance(text, index, char_end, line, column)
+                index = char_end
+                continue
+        if char == "/" and text.startswith("//", index):
+            end = text.find("\n", index)
+            end = length if end < 0 else end
+            comments.append(Comment(line, column, line, column + (end - index), "a Rust line comment"))
+            index = end
+            continue
+        if char == "/" and text.startswith("/*", index):
+            end = rust_block_comment_end(text, index)
+            end_line, end_column = advance(text, index, end, line, column)
+            comments.append(Comment(line, column, end_line, end_column, "a Rust block comment"))
+            line, column = end_line, end_column
+            index = end
+            continue
+        if char == "\n":
+            line += 1
+            column = 0
+            index += 1
+            continue
+        index += 1
+        column += 1
+    return comments
+
+
 def iter_comments(kind, text):
     if kind == "zig":
         return scan_zig(text)
+    if kind == "rust":
+        return scan_rust(text)
     if kind == "python":
         return scan_python(text)
     if kind == "sql":
