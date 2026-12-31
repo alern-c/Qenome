@@ -1,8 +1,8 @@
 pub use crate::compare::pair::{PairReport, Sizes};
-pub use crate::compare::sql_warnings::SqlWarning;
 pub use crate::compare::timing::{Stats, TimeEffect, TimeSummary};
-pub use crate::compare::verdict::{Judgement, Measurement, Outcome, RowVerdict, Verdict};
+pub use crate::compare::verdict::{Judgement, Measurement, Outcome, ResultState, WriteInfo};
 pub use crate::compare::warnings::Warnings;
+pub use crate::contract::{CommandName, Verdict};
 pub use crate::engine::db::{BindArg, Plan, PlanKind, PlanRow};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +30,7 @@ pub struct Seed<'a> {
 
 #[derive(Debug, Clone)]
 pub struct Header<'a> {
+    pub command: CommandName,
     pub database_path: &'a str,
     pub select_path: &'a str,
     pub write_path: Option<&'a str>,
@@ -52,7 +53,7 @@ pub struct Report<'a> {
     pub sizes: Sizes,
     pub judgement: &'a Judgement,
     pub warnings: &'a Warnings,
-    pub sql_warnings: &'a [SqlWarning],
+    pub write_info: Option<WriteInfo>,
     pub write_runs: u32,
 }
 
@@ -63,8 +64,8 @@ impl<'a> Report<'a> {
             sizes: pair.sizes,
             judgement: &pair.judgement,
             warnings: &pair.warnings,
-            sql_warnings: &pair.sql_warnings,
-            write_runs: 0,
+            write_info: pair.write_info,
+            write_runs: pair.write_runs,
         }
     }
 }

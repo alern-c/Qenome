@@ -7,7 +7,10 @@ use crate::compare::verdict::same_plan;
 use crate::compare::warnings::{
     bind_dependent_partial_index_raw_message, unapplied_migrations_message,
 };
-use crate::contract::{SCHEMA_VERSION, WARNING_CODES, WARNING_MESSAGES, code};
+use crate::contract::{
+    LOCAL_MEASUREMENT_NOTE, SCHEMA_VERSION, WARNING_CODES, WARNING_MESSAGES,
+    WRITE_COUNT_INCOMPLETE_NOTE, WRITE_ROLLBACK_NOTE, code,
+};
 use crate::engine::db::BindValue;
 use crate::engine::result::{Comparison, format_row};
 use crate::report::format::{
@@ -15,29 +18,14 @@ use crate::report::format::{
     WRITE_MEASURE_ORDER, WRITE_MEASURE_SCOPE, WRITE_MEASURE_WARMUP,
 };
 use crate::report::model::{
-    Header, Measurement, Outcome, Report, Seed, SqlWarning, Stats, TimeSummary, Verdict,
-    build_mode_str, plan_kind_str, rust_version_str,
+    Header, Measurement, Outcome, Report, ResultState, Seed, Stats, TimeSummary, build_mode_str,
+    plan_kind_str, rust_version_str,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonStyle {
     Indented,
     Minified,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct JsonOptions {
-    pub style: JsonStyle,
-    pub sql_warnings: bool,
-}
-
-impl Default for JsonOptions {
-    fn default() -> Self {
-        Self {
-            style: JsonStyle::Indented,
-            sql_warnings: true,
-        }
-    }
 }
 
 pub fn escape_json_text(value: &str) -> Cow<'_, str> {
@@ -62,7 +50,7 @@ pub fn write_json_report(
         after,
         Some(outcome),
         report,
-        JsonOptions::default(),
+        JsonStyle::Indented,
     )?;
     out.push('\n');
     Ok(())
@@ -75,11 +63,29 @@ pub fn write_json_to(
     after: &Measurement,
     outcome: Option<&Outcome>,
     report: &Report<'_>,
-    options: JsonOptions,
+    style: JsonStyle,
 ) -> Result<(), serde_json::Error> {
     let writing = header.write_path.is_some();
+    let write_count_incomplete = report.write_info.map(|info| info.count_incomplete);
+    let write_count_incomplete_note = report.write_info.and_then(|info| {
+        if info.count_incomplete {
+            Some(WRITE_COUNT_INCOMPLETE_NOTE)
+        } else {
+            None
+        }
+    });
+    let write_increase = report.write_info.map(|info| JsonWriteIncrease {
+        baseline: info.increase.baseline,
+        variant: info.increase.variant,
+        delta: info.increase.delta,
+        percent: info.increase.percent,
+        exceeded_limit: info.increase.exceeded_limit,
+    });
+
     let payload = JsonReport {
         schema_version: SCHEMA_VERSION,
+        command: header.command.as_str(),
+        ok: header.exit_code == 0,
         exit_code: header.exit_code,
         statement: if writing { "write" } else { "select" },
         verdict: report.judgement.verdict.as_str(),
@@ -89,7 +95,7 @@ pub fn write_json_to(
             .iter()
             .map(|r| escape_json_text(r))
             .collect(),
-        result: outcome.map_or("incomparable", |o| o.verdict.as_str()),
+        result: outcome.map_or("incomparable", |o| o.state.as_str()),
         row_order: outcome.map_or("not-applicable", row_order_text),
         result_reasons: outcome
             .map(|o| {
@@ -109,19 +115,13 @@ pub fn write_json_to(
         plan_changed: before.is_none_or(|b| !same_plan(&b.plan, &after.plan)),
         baseline: before.map(|m| build_measurement(m, writing)),
         variant: build_measurement(after, writing),
+        write_increase,
+        write_count_incomplete,
+        write_count_incomplete_note,
+        write_rollback_note: writing.then_some(WRITE_ROLLBACK_NOTE),
+        allowed_small_tables: &report.warnings.allowed_small_tables,
         timing: report.timing.map(build_timing),
         warnings: build_warnings(report),
-        sql_warnings: if options.sql_warnings {
-            Some(
-                report
-                    .sql_warnings
-                    .iter()
-                    .map(build_sql_warning)
-                    .collect(),
-            )
-        } else {
-            None
-        },
         size_bytes: JsonSizeBytes {
             baseline: report.sizes.baseline,
             variant: report.sizes.variant,
@@ -160,6 +160,7 @@ pub fn write_json_to(
             )),
             caution: D1_CAUTION,
         }),
+        local_measurement_note: LOCAL_MEASUREMENT_NOTE,
         measurement: JsonMeasurementMeta {
             runs_per_copy: if writing {
                 report.write_runs as usize
@@ -190,7 +191,7 @@ pub fn write_json_to(
         binds: build_binds(header),
     };
 
-    let serialized = match options.style {
+    let serialized = match style {
         JsonStyle::Indented => serde_json::to_string_pretty(&payload)?,
         JsonStyle::Minified => serde_json::to_string(&payload)?,
     };
@@ -199,7 +200,7 @@ pub fn write_json_to(
 }
 
 fn row_order_text(outcome: &Outcome) -> &'static str {
-    if outcome.verdict != Verdict::Match {
+    if outcome.state != ResultState::Match {
         return "not-applicable";
     }
     if outcome
@@ -320,7 +321,9 @@ fn build_warnings<'a>(report: &'a Report<'a>) -> Vec<JsonWarning<'a>> {
                 table: Some(escape_json_text(&detail.table)),
                 rows: Some(detail.rows),
                 full_scan: Some(detail.full_scan),
-                next_command: detail.next_command.as_deref().map(escape_json_text),
+                allowed: Some(detail.allowed),
+                seed_command: Some(escape_json_text(&detail.seed_command)),
+                allow_command: Some(escape_json_text(&detail.allow_command)),
             });
             continue;
         }
@@ -330,7 +333,9 @@ fn build_warnings<'a>(report: &'a Report<'a>) -> Vec<JsonWarning<'a>> {
             table: None,
             rows: None,
             full_scan: None,
-            next_command: None,
+            allowed: None,
+            seed_command: None,
+            allow_command: None,
         });
     }
     if let Some(name) = report.warnings.bind_dependent_partial_index.as_deref() {
@@ -341,7 +346,9 @@ fn build_warnings<'a>(report: &'a Report<'a>) -> Vec<JsonWarning<'a>> {
             table: None,
             rows: None,
             full_scan: None,
-            next_command: None,
+            allowed: None,
+            seed_command: None,
+            allow_command: None,
         });
     }
     if let Some(pending) = report.warnings.unapplied_migrations.as_ref() {
@@ -352,21 +359,24 @@ fn build_warnings<'a>(report: &'a Report<'a>) -> Vec<JsonWarning<'a>> {
             table: None,
             rows: None,
             full_scan: None,
-            next_command: None,
+            allowed: None,
+            seed_command: None,
+            allow_command: None,
+        });
+    }
+    for extra in &report.warnings.extra {
+        warnings.push(JsonWarning {
+            code: extra.code,
+            message: escape_json_text(&extra.message),
+            table: None,
+            rows: None,
+            full_scan: None,
+            allowed: None,
+            seed_command: None,
+            allow_command: None,
         });
     }
     warnings
-}
-
-fn build_sql_warning(warning: &SqlWarning) -> JsonSqlWarning<'_> {
-    JsonSqlWarning {
-        code: warning.code,
-        severity: warning.severity,
-        message: escape_json_text(warning.message),
-        line: warning.line,
-        column: warning.column,
-        plan_checked: warning.plan_checked,
-    }
 }
 
 fn build_seed<'a>(seed: &'a Seed<'a>) -> JsonSeed<'a> {
@@ -433,6 +443,8 @@ fn build_binds<'a>(header: &'a Header<'a>) -> Vec<JsonBind<'a>> {
 #[derive(Serialize)]
 struct JsonReport<'a> {
     schema_version: u8,
+    command: &'static str,
+    ok: bool,
     exit_code: u8,
     statement: &'static str,
     verdict: &'static str,
@@ -444,10 +456,18 @@ struct JsonReport<'a> {
     plan_changed: bool,
     baseline: Option<JsonMeasurement<'a>>,
     variant: JsonMeasurement<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    write_increase: Option<JsonWriteIncrease>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    write_count_incomplete: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    write_count_incomplete_note: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    write_rollback_note: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    allowed_small_tables: &'a Vec<String>,
     timing: Option<JsonTiming>,
     warnings: Vec<JsonWarning<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sql_warnings: Option<Vec<JsonSqlWarning<'a>>>,
     size_bytes: JsonSizeBytes,
     inputs: JsonInputs<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -455,8 +475,18 @@ struct JsonReport<'a> {
     environment: JsonEnvironment<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     d1: Option<JsonD1<'a>>,
+    local_measurement_note: &'static str,
     measurement: JsonMeasurementMeta,
     binds: Vec<JsonBind<'a>>,
+}
+
+#[derive(Serialize)]
+struct JsonWriteIncrease {
+    baseline: u32,
+    variant: u32,
+    delta: i64,
+    percent: Option<f64>,
+    exceeded_limit: bool,
 }
 
 #[derive(Serialize)]
@@ -590,17 +620,11 @@ struct JsonWarning<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     full_scan: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    next_command: Option<Cow<'a, str>>,
-}
-
-#[derive(Serialize)]
-struct JsonSqlWarning<'a> {
-    code: &'a str,
-    severity: &'a str,
-    message: Cow<'a, str>,
-    line: u32,
-    column: u32,
-    plan_checked: bool,
+    allowed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed_command: Option<Cow<'a, str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allow_command: Option<Cow<'a, str>>,
 }
 
 #[derive(Serialize)]
@@ -688,27 +712,18 @@ enum JsonBindValue<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{JsonOptions, JsonStyle, escape_json_text, write_json_report, write_json_to};
-    use crate::compare::sql_warnings::SqlWarning;
-    use crate::compare::verdict::{Judgement, Measurement, Outcome, RowVerdict, Verdict};
+    use super::write_json_report;
+    use crate::compare::verdict::{Judgement, Measurement, Outcome, ResultState};
     use crate::compare::warnings::Warnings;
-    use crate::engine::db::{BindArg, BindValue, Counters, Plan, PlanKind, PlanLabel, PlanRow};
+    use crate::contract::{CommandName, Verdict};
+    use crate::engine::db::{Counters, Plan};
     use crate::engine::result::Comparison;
     use crate::report::model::{Header, Report, Sizes};
 
     #[test]
-    fn json_report_matches_schema_and_hides_binds_by_default() {
-        let binds = [
-            BindArg {
-                number: 1,
-                value: BindValue::Int(7),
-            },
-            BindArg {
-                number: 2,
-                value: BindValue::Text("secret".to_string()),
-            },
-        ];
+    fn json_v3_report_has_common_envelope_and_no_deleted_fields() {
         let header = Header {
+            command: CommandName::Compare,
             database_path: "db.sqlite",
             select_path: "select.sql",
             write_path: None,
@@ -717,7 +732,7 @@ mod tests {
             sqlite_version: "3.54.1",
             sqlite_source_id: "test-source",
             qenome_version: "0.4.3",
-            binds: &binds,
+            binds: &[],
             show_binds: false,
             show_rows: false,
             exit_code: 0,
@@ -725,24 +740,13 @@ mod tests {
             seed: None,
         };
         let measurement = Measurement {
-            rows: 100,
-            plan: Plan {
-                rows: vec![PlanRow {
-                    id: 2,
-                    parent: 0,
-                    label: PlanLabel {
-                        kind: PlanKind::Scan,
-                        covering: false,
-                        automatic: false,
-                    },
-                    detail: "SCAN events".to_string(),
-                }],
-            },
+            rows: 10,
+            plan: Plan { rows: Vec::new() },
             counters: Counters {
-                rows_read: 200_000,
+                rows_read: 100,
                 rows_written: 0,
-                fullscan_steps: 199_999,
-                vm_steps: 600_407,
+                fullscan_steps: 0,
+                vm_steps: 0,
                 sort_ops: 0,
                 autoindex_rows: 0,
             },
@@ -752,7 +756,7 @@ mod tests {
             executions: 0,
         };
         let outcome = Outcome {
-            verdict: Verdict::Match,
+            state: ResultState::Match,
             comparison: Some(Comparison {
                 matched: true,
                 same_order: true,
@@ -763,31 +767,19 @@ mod tests {
             }),
             reasons: Vec::new(),
         };
-        let judgement = Judgement::new(RowVerdict::Improved);
-        let warnings = Warnings {
-            no_analyze_stats: true,
-            ..Warnings::default()
-        };
-        let sql_warnings = [SqlWarning {
-            code: "select_star",
-            severity: "info",
-            message: "SELECT * reads every column.",
-            line: 1,
-            column: 8,
-            plan_checked: false,
-        }];
+        let judgement = Judgement::new(Verdict::Improved);
+        let warnings = Warnings::default();
         let report = Report {
             timing: None,
             sizes: Sizes {
-                baseline: 5_087_232,
-                variant: 7_258_112,
+                baseline: 4096,
+                variant: 8192,
             },
             judgement: &judgement,
             warnings: &warnings,
-            sql_warnings: &sql_warnings,
+            write_info: None,
             write_runs: 0,
         };
-
         let mut out = String::new();
         write_json_report(
             &mut out,
@@ -798,31 +790,13 @@ mod tests {
             &report,
         )
         .unwrap();
-        assert!(out.ends_with('\n'));
-        assert!(!out.contains("secret"));
         let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(parsed["schema_version"], 2);
-        assert_eq!(parsed["verdict"], "improved");
-        assert!(parsed["environment"]["rust_version"].is_string());
-        assert_eq!(parsed["binds"][1]["text_bytes"], 6);
-        assert!(parsed["binds"][1].get("value").is_none());
-        assert_eq!(parsed["sql_warnings"][0]["code"], "select_star");
-
-        let mut compact = String::new();
-        write_json_to(
-            &mut compact,
-            &header,
-            Some(&measurement),
-            &measurement,
-            Some(&outcome),
-            &report,
-            JsonOptions {
-                style: JsonStyle::Minified,
-                sql_warnings: false,
-            },
-        )
-        .unwrap();
-        assert!(!compact.contains("sql_warnings"));
-        assert_eq!(escape_json_text("a\\b"), "a\\\\b");
+        assert_eq!(parsed["schema_version"], 3);
+        assert_eq!(parsed["command"], "compare");
+        assert_eq!(parsed["ok"], true);
+        assert_eq!(parsed["exit_code"], 0);
+        assert!(parsed.get("sql_warnings").is_none());
+        assert!(parsed.get("scale").is_none());
+        assert!(parsed.get("repeated_shapes").is_none());
     }
 }

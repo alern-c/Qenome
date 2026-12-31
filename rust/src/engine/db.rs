@@ -6,18 +6,20 @@ use std::time::{Duration, Instant};
 
 use crate::engine::result::{Budget, RowCollector};
 use crate::sqlite::{
-    MAX_PARAMETER_NUMBER, SQLITE_BUSY, SQLITE_CREATE_INDEX, SQLITE_DBCONFIG_DQS_DDL,
-    SQLITE_DBCONFIG_DQS_DML, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, SQLITE_DENY, SQLITE_DONE,
+    MAX_PARAMETER_NUMBER, SQLITE_ALTER_TABLE, SQLITE_BUSY, SQLITE_CREATE_INDEX,
+    SQLITE_CREATE_TABLE, SQLITE_DBCONFIG_DQS_DDL, SQLITE_DBCONFIG_DQS_DML,
+    SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, SQLITE_DELETE, SQLITE_DENY, SQLITE_DONE, SQLITE_DROP_INDEX,
     SQLITE_FUNCTION, SQLITE_INSERT, SQLITE_INTERRUPT, SQLITE_OK, SQLITE_OPEN_CREATE,
     SQLITE_OPEN_NOFOLLOW, SQLITE_OPEN_READONLY, SQLITE_OPEN_READWRITE, SQLITE_READ,
-    SQLITE_RECURSIVE, SQLITE_REINDEX, SQLITE_ROW, SQLITE_SELECT, SQLITE_TRANSIENT, StmtStatusOp,
-    sqlite3, sqlite3_backup_finish, sqlite3_backup_init, sqlite3_backup_step, sqlite3_bind_double,
-    sqlite3_bind_int64, sqlite3_bind_null, sqlite3_bind_parameter_count, sqlite3_bind_text,
-    sqlite3_close, sqlite3_column_bytes, sqlite3_column_count, sqlite3_column_int64,
-    sqlite3_column_text, sqlite3_db_config, sqlite3_db_readonly, sqlite3_errcode, sqlite3_errmsg,
-    sqlite3_exec, sqlite3_finalize, sqlite3_open_v2, sqlite3_prepare_v2, sqlite3_progress_handler,
+    SQLITE_RECURSIVE, SQLITE_REINDEX, SQLITE_ROW, SQLITE_SELECT, SQLITE_TRANSIENT, SQLITE_UPDATE,
+    StmtStatusOp, sqlite3, sqlite3_backup_finish, sqlite3_backup_init, sqlite3_backup_step,
+    sqlite3_bind_double, sqlite3_bind_int64, sqlite3_bind_null, sqlite3_bind_parameter_count,
+    sqlite3_bind_text, sqlite3_changes64, sqlite3_close, sqlite3_column_bytes,
+    sqlite3_column_count, sqlite3_column_int64, sqlite3_column_text, sqlite3_db_config,
+    sqlite3_db_readonly, sqlite3_errcode, sqlite3_errmsg, sqlite3_exec, sqlite3_finalize,
+    sqlite3_get_autocommit, sqlite3_open_v2, sqlite3_prepare_v2, sqlite3_progress_handler,
     sqlite3_reset, sqlite3_set_authorizer, sqlite3_step, sqlite3_stmt, sqlite3_stmt_explain,
-    sqlite3_stmt_isexplain, sqlite3_stmt_readonly, stmt_status,
+    sqlite3_stmt_isexplain, sqlite3_stmt_readonly, sqlite3_total_changes64, stmt_status,
 };
 
 const PROGRESS_OPCODES: c_int = 1000;
@@ -75,13 +77,16 @@ const STAT_TABLE_PREFIX: &str = "sqlite_stat";
 pub enum Mode {
     Internal,
     UserSelect,
+    UserDml,
     UserDdl,
+    UserMigration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenError {
     OpenFailed,
     NotReadOnlyConnection,
+    NotWritableConnection,
     GuardSetupFailed,
 }
 
@@ -110,7 +115,14 @@ pub enum CheckError {
     StatementRejected,
     StatementInvalid,
     StatementNotReadOnly,
+    StatementNotWrite,
     StatementNotCreateIndex,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaEntry {
+    pub name: String,
+    pub sql: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +223,18 @@ impl<'a> StepControl<'a> {
         }
         StepError::StepFailed
     }
+
+    pub(crate) fn check_stop(&mut self) -> bool {
+        self.should_stop()
+    }
+
+    pub(crate) fn start_check_error(&self) -> StepError {
+        self.interrupt_error(SQLITE_INTERRUPT)
+    }
+
+    pub(crate) fn interrupt_reason(&self) -> Option<InterruptReason> {
+        self.reason
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -297,20 +321,22 @@ pub struct Counters {
     pub autoindex_rows: u32,
 }
 
-struct DbState {
-    mode: Mode,
-    seen_create_index: bool,
+pub(crate) struct DbState {
+    pub(crate) mode: Mode,
+    pub(crate) seen_create_index: bool,
+    pub(crate) seen_write: bool,
     candidate_index: Option<String>,
     capture_index_target: bool,
     index_target: Option<String>,
-    clues: Clues,
+    pub(crate) clues: Clues,
 }
 
 impl DbState {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             mode: Mode::Internal,
             seen_create_index: false,
+            seen_write: false,
             candidate_index: None,
             capture_index_target: false,
             index_target: None,
@@ -318,10 +344,11 @@ impl DbState {
         }
     }
 
-    fn enter_mode(&mut self, mode: Mode) -> Mode {
+    pub(crate) fn enter_mode(&mut self, mode: Mode) -> Mode {
         let previous = self.mode;
         self.mode = mode;
         self.seen_create_index = false;
+        self.seen_write = false;
         self.candidate_index = None;
         previous
     }
@@ -339,6 +366,14 @@ impl DbState {
                 action_code,
                 SQLITE_SELECT | SQLITE_READ | SQLITE_FUNCTION | SQLITE_RECURSIVE
             ),
+            Mode::UserDml => match action_code {
+                SQLITE_INSERT | SQLITE_UPDATE | SQLITE_DELETE => {
+                    self.seen_write = true;
+                    true
+                }
+                SQLITE_SELECT | SQLITE_READ | SQLITE_FUNCTION | SQLITE_RECURSIVE => true,
+                _ => false,
+            },
             Mode::UserDdl => match action_code {
                 SQLITE_CREATE_INDEX => {
                     self.seen_create_index = true;
@@ -356,6 +391,20 @@ impl DbState {
                 SQLITE_READ | SQLITE_FUNCTION => true,
                 SQLITE_INSERT => is_schema_table(arg1) && is_main_schema(arg3),
                 SQLITE_REINDEX => self.seen_create_index,
+                _ => false,
+            },
+            Mode::UserMigration => match action_code {
+                SQLITE_CREATE_INDEX | SQLITE_DROP_INDEX | SQLITE_SELECT | SQLITE_READ
+                | SQLITE_FUNCTION | SQLITE_REINDEX => true,
+                SQLITE_CREATE_TABLE => is_main_schema(arg3),
+                SQLITE_ALTER_TABLE => is_main_schema(arg1),
+                SQLITE_INSERT => {
+                    is_main_schema(arg3) && (is_schema_table(arg1) || is_stat_table(arg1))
+                }
+                SQLITE_DELETE | SQLITE_UPDATE => {
+                    (is_main_schema(arg3) || is_temp_schema(arg3))
+                        && (is_schema_table(arg1) || is_stat_table(arg1))
+                }
                 _ => false,
             },
         }
@@ -430,6 +479,10 @@ impl Statement {
     pub fn counters(&self) -> Counters {
         statement_counters(self.raw)
     }
+
+    pub fn take_counters(&mut self) -> Counters {
+        take_counters(self.raw)
+    }
 }
 
 impl Drop for Statement {
@@ -442,8 +495,8 @@ impl Drop for Statement {
 }
 
 pub struct Db {
-    handle: Option<*mut sqlite3>,
-    state: Box<DbState>,
+    pub(crate) handle: Option<*mut sqlite3>,
+    pub(crate) state: Box<DbState>,
 }
 
 impl Drop for Db {
@@ -521,6 +574,51 @@ impl Db {
         Ok(db)
     }
 
+    pub fn open_writable(path: &Path) -> Result<Self, OpenError> {
+        let c_path = path_to_cstring(path).ok_or(OpenError::OpenFailed)?;
+        let mut handle: *mut sqlite3 = ptr::null_mut();
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW;
+        let rc = unsafe { sqlite3_open_v2(c_path.as_ptr(), &mut handle, flags, ptr::null()) };
+        if handle.is_null() {
+            return Err(OpenError::OpenFailed);
+        }
+        if rc != SQLITE_OK {
+            unsafe { sqlite3_close(handle) };
+            return Err(OpenError::OpenFailed);
+        }
+
+        let mut db = Self {
+            handle: Some(handle),
+            state: Box::new(DbState::new()),
+        };
+
+        let main_name = CString::new("main").unwrap();
+        if unsafe { sqlite3_db_readonly(handle, main_name.as_ptr()) } != 0 {
+            return Err(OpenError::NotWritableConnection);
+        }
+        if !disable_double_quoted_strings(handle) {
+            return Err(OpenError::GuardSetupFailed);
+        }
+        let fk_sql = CString::new("PRAGMA foreign_keys=ON").unwrap();
+        if unsafe {
+            sqlite3_exec(
+                handle,
+                fk_sql.as_ptr(),
+                None,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        } != SQLITE_OK
+        {
+            return Err(OpenError::GuardSetupFailed);
+        }
+        let state_ptr = (&mut *db.state as *mut DbState).cast::<c_void>();
+        if unsafe { sqlite3_set_authorizer(handle, Some(authorizer), state_ptr) } != SQLITE_OK {
+            return Err(OpenError::GuardSetupFailed);
+        }
+        Ok(db)
+    }
+
     pub fn close(mut self) -> Result<(), CloseError> {
         let Some(conn) = self.handle.take() else {
             return Ok(());
@@ -550,7 +648,7 @@ impl Db {
         unsafe { sqlite3_errcode(conn) }
     }
 
-    fn connection(&self) -> *mut sqlite3 {
+    pub(crate) fn connection(&self) -> *mut sqlite3 {
         self.handle.expect("database connection must be open")
     }
 
@@ -635,6 +733,157 @@ impl Db {
         Ok(())
     }
 
+    pub fn prepare_write(&mut self, sql: &str) -> Result<Statement, CheckError> {
+        self.state.clues = Clues::default();
+        let previous = self.state.enter_mode(Mode::UserDml);
+        let outcome = if !starts_with_write_keyword(sql) {
+            Err(CheckError::StatementNotWrite)
+        } else {
+            self.prepare_single(sql)
+                .and_then(|opt| opt.ok_or(CheckError::EmptyStatement))
+        };
+        let seen_write = self.state.seen_write;
+        self.state.mode = previous;
+
+        let statement = outcome?;
+        if unsafe { sqlite3_stmt_readonly(statement.as_ptr()) } != 0 || !seen_write {
+            return Err(CheckError::StatementNotWrite);
+        }
+        Ok(statement)
+    }
+
+    pub fn check_write(&mut self, sql: &str) -> Result<(), CheckError> {
+        let _stmt = self.prepare_write(sql)?;
+        Ok(())
+    }
+
+    pub fn read_schema_entries(&mut self) -> Result<Vec<SchemaEntry>, StepError> {
+        let previous = self.state.enter_mode(Mode::UserSelect);
+        let saved_clues = self.state.clues;
+        let outcome = (|| {
+            let statement = self
+                .prepare_single("SELECT name, sql FROM main.sqlite_schema WHERE sql IS NOT NULL")
+                .map_err(|_| StepError::StepFailed)?
+                .ok_or(StepError::StepFailed)?;
+            let mut entries = Vec::new();
+            loop {
+                match unsafe { sqlite3_step(statement.as_ptr()) } {
+                    SQLITE_ROW => {
+                        entries.push(SchemaEntry {
+                            name: column_text(statement.as_ptr(), 0),
+                            sql: column_text(statement.as_ptr(), 1),
+                        });
+                    }
+                    SQLITE_DONE => return Ok(entries),
+                    _ => return Err(StepError::StepFailed),
+                }
+            }
+        })();
+        self.state.mode = previous;
+        self.state.clues = saved_clues;
+        outcome
+    }
+
+    pub fn table_exists(
+        &mut self,
+        table: &str,
+        control: &mut StepControl<'_>,
+    ) -> Result<bool, StepError> {
+        let count = self.diagnostic_int(
+            "SELECT count(*) FROM main.sqlite_schema WHERE type IN ('table', 'view') AND name = ?1 COLLATE NOCASE",
+            &[BindArg {
+                number: 1,
+                value: BindValue::Text(table.to_string()),
+            }],
+            control,
+        )?;
+        Ok(count != 0)
+    }
+
+    pub fn bytes_in_use(&mut self, control: &mut StepControl<'_>) -> Result<u64, StepError> {
+        let pages = self.pragma_int("PRAGMA page_count", control)?;
+        let free = self.pragma_int("PRAGMA freelist_count", control)?;
+        let page_size = self.pragma_int("PRAGMA page_size", control)?;
+        let used = u64::try_from((pages - free).max(0)).unwrap_or(0);
+        let bytes_per_page = u64::try_from(page_size.max(0)).unwrap_or(0);
+        Ok(used.saturating_mul(bytes_per_page))
+    }
+
+    fn pragma_int(&mut self, sql: &str, control: &mut StepControl<'_>) -> Result<i64, StepError> {
+        let previous = self.state.enter_mode(Mode::Internal);
+        let outcome = (|| {
+            let statement = self
+                .prepare_single(sql)
+                .map_err(|_| StepError::StepFailed)?
+                .ok_or(StepError::StepFailed)?;
+            control.start();
+            let _progress = ProgressGuard::install(self.connection(), control);
+            let rc = unsafe { sqlite3_step(statement.as_ptr()) };
+            if rc != SQLITE_ROW {
+                return Err(control.interrupt_error(rc));
+            }
+            Ok(unsafe { sqlite3_column_int64(statement.as_ptr(), 0) })
+        })();
+        self.state.mode = previous;
+        outcome
+    }
+
+    pub fn begin_write(&mut self, control: &mut StepControl<'_>) -> Result<(), StepError> {
+        let previous = self.state.enter_mode(Mode::Internal);
+        let outcome = (|| {
+            control.start();
+            if let Some(stop) = control.stop_error() {
+                return Err(stop);
+            }
+            let sql = CString::new("BEGIN IMMEDIATE").unwrap();
+            if unsafe {
+                sqlite3_exec(
+                    self.connection(),
+                    sql.as_ptr(),
+                    None,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                )
+            } != SQLITE_OK
+            {
+                return Err(StepError::StepFailed);
+            }
+            Ok(())
+        })();
+        self.state.mode = previous;
+        outcome
+    }
+
+    pub fn rollback_write(&mut self) -> Result<(), StepError> {
+        if unsafe { sqlite3_get_autocommit(self.connection()) } != 0 {
+            return Ok(());
+        }
+        let previous = self.state.enter_mode(Mode::Internal);
+        let sql = CString::new("ROLLBACK").unwrap();
+        let rc = unsafe {
+            sqlite3_exec(
+                self.connection(),
+                sql.as_ptr(),
+                None,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        };
+        self.state.mode = previous;
+        if rc != SQLITE_OK {
+            return Err(StepError::StepFailed);
+        }
+        Ok(())
+    }
+
+    pub fn changes(&self) -> u64 {
+        u64::try_from(unsafe { sqlite3_changes64(self.connection()) }.max(0)).unwrap_or(0)
+    }
+
+    pub fn total_changes(&self) -> u64 {
+        u64::try_from(unsafe { sqlite3_total_changes64(self.connection()) }.max(0)).unwrap_or(0)
+    }
+
     pub fn check_create_index(&mut self, sql: &str) -> Result<(), CheckError> {
         let previous = self.state.enter_mode(Mode::UserDdl);
         let outcome = self.prepare_single(sql);
@@ -662,9 +911,28 @@ impl Db {
         &mut self,
         statement: &mut Statement,
         control: &mut StepControl<'_>,
+        collector: Option<(&mut RowCollector, &mut Budget)>,
+    ) -> Result<u64, StepError> {
+        self.step_all_in_mode(Mode::UserSelect, statement, control, collector)
+    }
+
+    pub fn step_dml(
+        &mut self,
+        statement: &mut Statement,
+        control: &mut StepControl<'_>,
+        collector: Option<(&mut RowCollector, &mut Budget)>,
+    ) -> Result<u64, StepError> {
+        self.step_all_in_mode(Mode::UserDml, statement, control, collector)
+    }
+
+    fn step_all_in_mode(
+        &mut self,
+        mode: Mode,
+        statement: &mut Statement,
+        control: &mut StepControl<'_>,
         mut collector: Option<(&mut RowCollector, &mut Budget)>,
     ) -> Result<u64, StepError> {
-        let previous = self.state.enter_mode(Mode::UserSelect);
+        let previous = self.state.enter_mode(mode);
         control.start();
 
         let conn = self.connection();
@@ -692,7 +960,26 @@ impl Db {
         &mut self,
         sql: &str,
         binds: &[BindArg],
+        control: Option<&mut StepControl<'_>>,
+    ) -> Result<Plan, ExplainPlanError> {
+        self.explain_plan_in_mode(sql, binds, control, Mode::UserSelect)
+    }
+
+    pub fn explain_dml(
+        &mut self,
+        sql: &str,
+        binds: &[BindArg],
+        control: &mut StepControl<'_>,
+    ) -> Result<Plan, ExplainPlanError> {
+        self.explain_plan_in_mode(sql, binds, Some(control), Mode::UserDml)
+    }
+
+    fn explain_plan_in_mode(
+        &mut self,
+        sql: &str,
+        binds: &[BindArg],
         mut control: Option<&mut StepControl<'_>>,
+        mode: Mode,
     ) -> Result<Plan, ExplainPlanError> {
         if let Some(ref mut running) = control {
             running.start();
@@ -705,10 +992,14 @@ impl Db {
             .as_deref_mut()
             .map(|running| ProgressGuard::install(conn, running));
 
-        let mut statement = self.prepare_select(sql).map_err(ExplainPlanError::Check)?;
+        let mut statement = match mode {
+            Mode::UserDml => self.prepare_write(sql),
+            _ => self.prepare_select(sql),
+        }
+        .map_err(ExplainPlanError::Check)?;
         bind_all(&mut statement, binds).map_err(ExplainPlanError::Bind)?;
 
-        let previous = self.state.enter_mode(Mode::UserSelect);
+        let previous = self.state.enter_mode(mode);
         let outcome = (|| {
             if unsafe { sqlite3_stmt_explain(statement.as_ptr(), 2) } != SQLITE_OK {
                 return Err(ExplainPlanError::ExplainFailed);
@@ -1002,7 +1293,7 @@ impl Db {
         outcome
     }
 
-    fn prepare_single(&mut self, sql: &str) -> Result<Option<Statement>, CheckError> {
+    pub(crate) fn prepare_single(&mut self, sql: &str) -> Result<Option<Statement>, CheckError> {
         let c_sql = CString::new(sql).map_err(|_| CheckError::StatementInvalid)?;
         let mut raw: *mut sqlite3_stmt = ptr::null_mut();
         let mut tail: *const c_char = ptr::null();
@@ -1194,6 +1485,21 @@ fn read_counter(statement: *mut sqlite3_stmt, op: StmtStatusOp) -> u32 {
     unsafe { stmt_status(statement, op, false) as u32 }
 }
 
+pub fn take_counters(statement: *mut sqlite3_stmt) -> Counters {
+    Counters {
+        rows_read: take_counter(statement, StmtStatusOp::RowsRead),
+        rows_written: take_counter(statement, StmtStatusOp::RowsWritten),
+        fullscan_steps: take_counter(statement, StmtStatusOp::FullscanStep),
+        vm_steps: take_counter(statement, StmtStatusOp::VmStep),
+        sort_ops: take_counter(statement, StmtStatusOp::Sort),
+        autoindex_rows: take_counter(statement, StmtStatusOp::Autoindex),
+    }
+}
+
+fn take_counter(statement: *mut sqlite3_stmt, op: StmtStatusOp) -> u32 {
+    unsafe { stmt_status(statement, op, true) as u32 }
+}
+
 pub fn classify_detail(detail: &str) -> PlanLabel {
     let kind = if detail.starts_with("SCAN ") {
         PlanKind::Scan
@@ -1243,7 +1549,7 @@ fn plan_uses_index(plan: &Plan, names: &[String], wanted: &str) -> bool {
     })
 }
 
-fn used_index_name<'a>(detail: &str, names: &'a [String]) -> Option<&'a str> {
+pub fn used_index_name<'a>(detail: &str, names: &'a [String]) -> Option<&'a str> {
     let mut best: Option<&'a str> = None;
     for name in names {
         if !detail_uses_index(detail, name) {
@@ -1275,7 +1581,7 @@ fn index_reference(rest: &str, name: &str) -> bool {
     after.is_empty() || after.starts_with(" (")
 }
 
-fn disable_double_quoted_strings(conn: *mut sqlite3) -> bool {
+pub(crate) fn disable_double_quoted_strings(conn: *mut sqlite3) -> bool {
     let ddl = unsafe {
         sqlite3_db_config(
             conn,
@@ -1303,11 +1609,37 @@ fn is_schema_table(name: *const c_char) -> bool {
     text == "sqlite_master" || text == "sqlite_temp_master"
 }
 
+fn is_stat_table(name: *const c_char) -> bool {
+    if name.is_null() {
+        return false;
+    }
+    let text = cstr_lossy(name);
+    text.len() >= STAT_TABLE_PREFIX.len()
+        && text[..STAT_TABLE_PREFIX.len()].eq_ignore_ascii_case(STAT_TABLE_PREFIX)
+}
+
 fn is_main_schema(name: *const c_char) -> bool {
     if name.is_null() {
         return false;
     }
     cstr_lossy(name) == "main"
+}
+
+fn is_temp_schema(name: *const c_char) -> bool {
+    if name.is_null() {
+        return false;
+    }
+    cstr_lossy(name) == "temp"
+}
+
+fn starts_with_write_keyword(sql: &str) -> bool {
+    let start = crate::sql::lexer::skip_trivia(sql, 0);
+    let first = crate::sql::lexer::keyword_at(sql, start);
+    first.text.eq_ignore_ascii_case("insert")
+        || first.text.eq_ignore_ascii_case("replace")
+        || first.text.eq_ignore_ascii_case("update")
+        || first.text.eq_ignore_ascii_case("delete")
+        || first.text.eq_ignore_ascii_case("with")
 }
 
 fn find_name(list: &[&'static str], name: &str) -> Option<&'static str> {
@@ -1327,16 +1659,16 @@ fn cstr_to_string(ptr: *const c_char) -> String {
     cstr_lossy(ptr).into_owned()
 }
 
-fn capture_errmsg(conn: *mut sqlite3) -> String {
+pub(crate) fn capture_errmsg(conn: *mut sqlite3) -> String {
     let ptr = unsafe { sqlite3_errmsg(conn) };
     cstr_to_string(ptr)
 }
 
-fn column_text(stmt: *mut sqlite3_stmt, column: c_int) -> String {
+pub(crate) fn column_text(stmt: *mut sqlite3_stmt, column: c_int) -> String {
     column_text_opt(stmt, column).unwrap_or_default()
 }
 
-fn column_text_opt(stmt: *mut sqlite3_stmt, column: c_int) -> Option<String> {
+pub(crate) fn column_text_opt(stmt: *mut sqlite3_stmt, column: c_int) -> Option<String> {
     let text = unsafe { sqlite3_column_text(stmt, column) };
     if text.is_null() {
         return None;
@@ -1346,11 +1678,11 @@ fn column_text_opt(stmt: *mut sqlite3_stmt, column: c_int) -> Option<String> {
     Some(String::from_utf8_lossy(bytes).into_owned())
 }
 
-fn path_to_cstring(path: &Path) -> Option<CString> {
+pub(crate) fn path_to_cstring(path: &Path) -> Option<CString> {
     CString::new(path.as_os_str().as_encoded_bytes()).ok()
 }
 
-unsafe extern "C" fn authorizer(
+pub(crate) unsafe extern "C" fn authorizer(
     user_data: *mut c_void,
     action_code: c_int,
     arg1: *const c_char,

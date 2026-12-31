@@ -3,26 +3,28 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-use crate::compare::sql_warnings::{SqlWarning, SqlWarningInputs, collect as collect_sql_warnings};
 use crate::compare::timing::{DEFAULT_PROGRESS_INTERVAL_NS, TimeSummary, TimingOptions, time_runs};
 use crate::compare::verdict::{
-    Hints, Judgement, Measurement, Outcome, RowVerdict, Side, Verdict, decide, judge_rows,
+    Hints, Judgement, Measurement, Outcome, ResultState, Side, WriteInfo, WriteLimit, decide,
+    judge_select, judge_write, write_changes_mismatch, write_incomparable, write_repeat_mismatch,
 };
 use crate::compare::warnings::{
-    PendingMigrations, ScaleTarget, Warnings, attach_scale_small_data, attach_small_data, bare_scan,
+    ExtraWarning, PendingMigrations, RerunTarget, Warnings, attach_small_data, bare_scan,
 };
-use crate::contract::ExitCode;
+use crate::contract::{ExitCode, Verdict, code};
 use crate::engine::db::{
     ApplyError, BindArg, BindError, CheckError, Clues, Counters, Db, ExplainPlanError, OpenError,
     Plan, Statement, StepControl, StepError, TableWarnings, bind_all,
 };
 use crate::engine::result::{Budget, RowCollector};
 use crate::engine::sandbox::{WorkDir, file_size};
+use crate::sql::classify::{StatementKind, WriteKind, classify_sql};
 use crate::sql::lexer::{Lexer, TokenKind, mentions_limit_or_offset};
 use crate::sqlite::{
     SQLITE_DONE, SQLITE_OK, SQLITE_ROW, sqlite3_bind_parameter_count, sqlite3_column_int64,
     sqlite3_step,
 };
+use crate::write_runner::Runner as WriteRunner;
 
 const SWAPPED_HINT: &str = "hint: the SELECT and CREATE INDEX files may be swapped\n";
 
@@ -556,6 +558,7 @@ pub const fn open_error_message(err: OpenError) -> &'static str {
     match err {
         OpenError::OpenFailed => "the file is missing, is not a database, or is locked",
         OpenError::NotReadOnlyConnection => "the connection is not read-only",
+        OpenError::NotWritableConnection => "the connection is not writable",
         OpenError::GuardSetupFailed => "the read-only guards could not be installed",
     }
 }
@@ -567,6 +570,9 @@ pub const fn check_error_message(err: CheckError) -> &'static str {
         CheckError::StatementRejected => "the statement is not allowed here",
         CheckError::StatementInvalid => "the statement is not valid for this database",
         CheckError::StatementNotReadOnly => "the statement is not read-only",
+        CheckError::StatementNotWrite => {
+            "the statement is not one INSERT, UPDATE, DELETE, or REPLACE"
+        }
         CheckError::StatementNotCreateIndex => "the statement is not one CREATE INDEX",
     }
 }
@@ -578,6 +584,7 @@ fn explain_error_name(err: ExplainPlanError) -> &'static str {
         ExplainPlanError::Check(CheckError::StatementRejected) => "StatementRejected",
         ExplainPlanError::Check(CheckError::StatementInvalid) => "StatementInvalid",
         ExplainPlanError::Check(CheckError::StatementNotReadOnly) => "StatementNotReadOnly",
+        ExplainPlanError::Check(CheckError::StatementNotWrite) => "StatementNotWrite",
         ExplainPlanError::Check(CheckError::StatementNotCreateIndex) => "StatementNotCreateIndex",
         ExplainPlanError::Bind(BindError::ParameterCountMismatch) => "ParameterCountMismatch",
         ExplainPlanError::Bind(BindError::BindNumberOutOfRange) => "BindNumberOutOfRange",
@@ -733,21 +740,23 @@ const fn plural(number: u64) -> &'static str {
 }
 
 pub struct Inputs<'a> {
+    pub command_name: &'a str,
     pub database_path: &'a str,
     pub baseline_path: &'a Path,
     pub variant_path: &'a Path,
     pub d1_binding: Option<&'a str>,
     pub unapplied_migrations: Option<PendingMigrations>,
     pub select_path: &'a str,
+    pub write_path: Option<&'a str>,
     pub index_path: &'a str,
     pub select_sql: &'a str,
     pub index_sql: &'a str,
     pub binds: &'a [BindArg],
     pub timeout_ms: u64,
     pub runs: u32,
-    pub scale_step: bool,
-    pub sql_warnings: bool,
-    pub ignore_sql_warnings: &'a [&'a str],
+    pub has_seed_data: bool,
+    pub max_write_increase: Option<WriteLimit>,
+    pub allow_small_tables: &'a [String],
     pub progress_interval_ns: u64,
 }
 
@@ -762,21 +771,23 @@ impl<'a> Inputs<'a> {
         index_sql: &'a str,
     ) -> Self {
         Self {
+            command_name: "compare",
             database_path,
             baseline_path,
             variant_path,
             d1_binding: None,
             unapplied_migrations: None,
             select_path,
+            write_path: None,
             index_path,
             select_sql,
             index_sql,
             binds: &[],
             timeout_ms: 0,
             runs: 0,
-            scale_step: false,
-            sql_warnings: true,
-            ignore_sql_warnings: &[],
+            has_seed_data: false,
+            max_write_increase: None,
+            allow_small_tables: &[],
             progress_interval_ns: DEFAULT_PROGRESS_INTERVAL_NS,
         }
     }
@@ -794,7 +805,8 @@ pub struct PairReport {
     pub sizes: Sizes,
     pub judgement: Judgement,
     pub warnings: Warnings,
-    pub sql_warnings: Vec<SqlWarning>,
+    pub write_info: Option<WriteInfo>,
+    pub write_runs: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -826,8 +838,27 @@ pub fn compute(
     stderr: &mut dyn Write,
     cleanup_failed: &mut bool,
 ) -> Result<Computed, ExitCode> {
+    if inputs.write_path.is_some() {
+        return compute_write(inputs, rows, work, cancel, stderr, cleanup_failed);
+    }
     if cancel.is_pending() {
         return Err(cancel.report_interrupted(stderr));
+    }
+
+    if let StatementKind::Write(kind) = classify_sql(inputs.select_sql) {
+        let db_arg = inputs
+            .d1_binding
+            .map(|b| format!("--d1 {b}"))
+            .unwrap_or_else(|| inputs.database_path.to_string());
+        let _ = writeln!(
+            stderr,
+            "error: --select: '{}' is a {} statement; pass --write to compare writes (e.g. `qenome compare {db_arg} --write {} {}`)",
+            inputs.select_path,
+            kind.as_str().to_uppercase(),
+            inputs.select_path,
+            inputs.index_path
+        );
+        return Err(ExitCode::Rejected);
     }
 
     let mut baseline = QuerySession::new();
@@ -933,29 +964,35 @@ pub fn compute(
             },
         );
 
-        let mut judgement = Judgement::new(RowVerdict::NotJudged);
-        let mut timing: Option<TimeSummary> = None;
-        if outcome.verdict == Verdict::Mismatch {
-            judgement.add("the result rows do not match, so the row counts are not judged");
-        } else if outcome.verdict == Verdict::Incomparable {
-            judgement.add("the result rows cannot be compared, so the row counts are not judged");
-        } else {
-            judgement = judge_rows(&before, &after);
-            if inputs.runs != 0 {
-                let measured = time_runs(
-                    &mut baseline,
-                    &mut variant,
-                    TimingOptions {
-                        runs: inputs.runs,
-                        timeout_ms: inputs.timeout_ms,
-                        progress_interval_ns: inputs.progress_interval_ns,
-                    },
-                    &mut control,
-                    cancel,
-                    stderr,
-                )?;
-                timing = Some(measured.summary());
+        let mut judgement = match outcome.state {
+            ResultState::Mismatch => {
+                let mut j = Judgement::new(Verdict::Mismatch);
+                j.add("the result rows do not match, so the row counts are not judged");
+                j
             }
+            ResultState::Incomparable => {
+                let mut j = Judgement::new(Verdict::NotJudged);
+                j.add("the result rows cannot be compared, so the row counts are not judged");
+                j
+            }
+            ResultState::Match => judge_select(&before, &after),
+        };
+
+        let mut timing: Option<TimeSummary> = None;
+        if outcome.state == ResultState::Match && inputs.runs != 0 {
+            let measured = time_runs(
+                &mut baseline,
+                &mut variant,
+                TimingOptions {
+                    runs: inputs.runs,
+                    timeout_ms: inputs.timeout_ms,
+                    progress_interval_ns: inputs.progress_interval_ns,
+                },
+                &mut control,
+                cancel,
+                stderr,
+            )?;
+            timing = Some(measured.summary());
         }
 
         let table_warnings = baseline
@@ -968,32 +1005,28 @@ pub fn compute(
             bind_dependent_partial_index: None,
             unapplied_migrations: inputs.unapplied_migrations.clone(),
             small_data: None,
+            allowed_small_tables: Vec::new(),
+            extra: Vec::new(),
         };
-        note_small_data(
+
+        apply_small_table_policy(
+            baseline.database_mut().expect("baseline db open"),
             &mut warnings,
+            &mut judgement,
+            &outcome,
             inputs,
             &candidate_table,
             table_warnings.rows,
             &before.plan,
+            &mut control,
         );
+
         warnings.bind_dependent_partial_index = variant.find_bind_dependent_partial_index(
             &after.plan,
             inputs.select_sql,
             inputs.binds,
             &mut control,
         );
-
-        let sql_warnings = if inputs.sql_warnings {
-            collect_sql_warnings(SqlWarningInputs {
-                sql: inputs.select_sql,
-                plan: Some(&before.plan),
-                binds: inputs.binds,
-                enabled: true,
-                ignored: inputs.ignore_sql_warnings,
-            })
-        } else {
-            Vec::new()
-        };
 
         let sizes = Sizes {
             baseline: file_size_or_report(inputs.baseline_path, Side::Baseline, stderr)?,
@@ -1013,7 +1046,8 @@ pub fn compute(
                 sizes,
                 judgement,
                 warnings,
-                sql_warnings,
+                write_info: None,
+                write_runs: 0,
             },
         })
     })();
@@ -1021,6 +1055,503 @@ pub fn compute(
     variant.close(Side::Variant, stderr, cleanup_failed);
     baseline.close(Side::Baseline, stderr, cleanup_failed);
     result
+}
+
+fn compute_write(
+    inputs: &Inputs<'_>,
+    rows: &mut RowBuffers,
+    work: &WorkDir,
+    cancel: Cancellation<'_>,
+    stderr: &mut dyn Write,
+    cleanup_failed: &mut bool,
+) -> Result<Computed, ExitCode> {
+    if cancel.is_pending() {
+        return Err(cancel.report_interrupted(stderr));
+    }
+
+    let write_kind = match classify_sql(inputs.select_sql) {
+        StatementKind::Write(kind) => kind,
+        _ => WriteKind::Insert,
+    };
+
+    let mut check_db = QuerySession::new();
+    let mut base_runner = WriteRunner::new();
+    let mut var_runner = WriteRunner::new();
+
+    let result = (|| {
+        check_db.open_database(inputs.baseline_path, Side::Baseline, stderr)?;
+        if !check_db.check_create_index(inputs.index_sql, stderr) {
+            return Err(ExitCode::Rejected);
+        }
+        let candidate_table = check_db
+            .index_target(inputs.index_sql)
+            .map_err(|_| ExitCode::Rejected)?;
+
+        let mut control = StepControl::new(inputs.timeout_ms, cancel.flag);
+        if let Err(err) = work.apply_candidate(inputs.index_sql, &mut control) {
+            return match err {
+                ApplyError::Timeout => {
+                    report_index_timeout(stderr, inputs.timeout_ms);
+                    Err(ExitCode::Timeout)
+                }
+                ApplyError::Interrupted => Err(cancel.report_interrupted(stderr)),
+                other => {
+                    let _ = writeln!(
+                        stderr,
+                        "error: --index-sql: the index could not be created on the variant: {}",
+                        apply_error_reason(&other)
+                    );
+                    Err(ExitCode::Rejected)
+                }
+            };
+        }
+
+        open_write_runner(
+            &mut base_runner,
+            inputs.baseline_path,
+            inputs.select_sql,
+            inputs.binds,
+            Side::Baseline,
+            stderr,
+        )?;
+        open_write_runner(
+            &mut var_runner,
+            inputs.variant_path,
+            inputs.select_sql,
+            inputs.binds,
+            Side::Variant,
+            stderr,
+        )?;
+
+        let before_plan = base_runner
+            .plan(inputs.select_sql, inputs.binds, &mut control)
+            .map_err(|err| {
+                report_write_plan_error(
+                    err,
+                    &base_runner,
+                    Side::Baseline,
+                    inputs.timeout_ms,
+                    cancel,
+                    stderr,
+                )
+            })?;
+        let after_plan = var_runner
+            .plan(inputs.select_sql, inputs.binds, &mut control)
+            .map_err(|err| {
+                report_write_plan_error(
+                    err,
+                    &var_runner,
+                    Side::Variant,
+                    inputs.timeout_ms,
+                    cancel,
+                    stderr,
+                )
+            })?;
+
+        let clues = Clues::merge(base_runner.clues(), var_runner.clues());
+        let sizes = Sizes {
+            baseline: file_size_or_report(inputs.baseline_path, Side::Baseline, stderr)?,
+            variant: file_size_or_report(inputs.variant_path, Side::Variant, stderr)?,
+        };
+
+        let table_warnings = check_db
+            .table_warnings(&candidate_table, &mut control)
+            .map_err(|err| diagnostic_failure(err, &check_db, &control, cancel, stderr))?;
+
+        let mut warnings = Warnings {
+            no_analyze_stats: table_warnings.no_analyze_stats,
+            data_too_small: table_warnings.data_too_small,
+            bind_dependent_partial_index: None,
+            unapplied_migrations: inputs.unapplied_migrations.clone(),
+            small_data: None,
+            allowed_small_tables: Vec::new(),
+            extra: Vec::new(),
+        };
+
+        if let Some(incomparable) = write_incomparable(clues) {
+            let before = Measurement {
+                rows: 0,
+                plan: before_plan,
+                counters: Counters::default(),
+                columns: base_runner.column_count(),
+                changes: 0,
+                total_changes: 0,
+                executions: 0,
+            };
+            let after = Measurement {
+                rows: 0,
+                plan: after_plan,
+                counters: Counters::default(),
+                columns: var_runner.column_count(),
+                changes: 0,
+                total_changes: 0,
+                executions: 0,
+            };
+            let mut judgement = Judgement::new(Verdict::NotJudged);
+            judgement.add("the write was not run, so the row counts are not judged");
+            apply_small_table_policy(
+                check_db.database_mut().expect("check db open"),
+                &mut warnings,
+                &mut judgement,
+                &incomparable,
+                inputs,
+                &candidate_table,
+                table_warnings.rows,
+                &before.plan,
+                &mut control,
+            );
+            return Ok(Computed {
+                before,
+                after,
+                outcome: incomparable,
+                report: PairReport {
+                    timing: None,
+                    sizes,
+                    judgement,
+                    warnings,
+                    write_info: None,
+                    write_runs: 0,
+                },
+            });
+        }
+
+        let before_exec = base_runner
+            .execute(&mut control, Some((&mut rows.baseline, &mut rows.budget)))
+            .map_err(|err| {
+                report_write_step_error(
+                    err,
+                    &base_runner,
+                    Side::Baseline,
+                    inputs.timeout_ms,
+                    cancel,
+                    stderr,
+                )
+            })?;
+        let after_exec = var_runner
+            .execute(&mut control, Some((&mut rows.variant, &mut rows.budget)))
+            .map_err(|err| {
+                report_write_step_error(
+                    err,
+                    &var_runner,
+                    Side::Variant,
+                    inputs.timeout_ms,
+                    cancel,
+                    stderr,
+                )
+            })?;
+
+        let repeat_runs = inputs.runs.max(1);
+        let mut repeat_failure: Option<Outcome> = None;
+        for _ in 1..repeat_runs {
+            if cancel.is_pending() {
+                return Err(cancel.report_interrupted(stderr));
+            }
+            let b_next = base_runner.execute(&mut control, None).map_err(|err| {
+                report_write_step_error(
+                    err,
+                    &base_runner,
+                    Side::Baseline,
+                    inputs.timeout_ms,
+                    cancel,
+                    stderr,
+                )
+            })?;
+            if b_next.counters != before_exec.counters
+                || b_next.changes != before_exec.changes
+                || b_next.total_changes != before_exec.total_changes
+            {
+                repeat_failure = Some(write_repeat_mismatch(Side::Baseline));
+                break;
+            }
+            let v_next = var_runner.execute(&mut control, None).map_err(|err| {
+                report_write_step_error(
+                    err,
+                    &var_runner,
+                    Side::Variant,
+                    inputs.timeout_ms,
+                    cancel,
+                    stderr,
+                )
+            })?;
+            if v_next.counters != after_exec.counters
+                || v_next.changes != after_exec.changes
+                || v_next.total_changes != after_exec.total_changes
+            {
+                repeat_failure = Some(write_repeat_mismatch(Side::Variant));
+                break;
+            }
+        }
+
+        let before = Measurement {
+            rows: before_exec.rows,
+            plan: before_plan,
+            counters: before_exec.counters,
+            columns: base_runner.column_count(),
+            changes: before_exec.changes,
+            total_changes: before_exec.total_changes,
+            executions: repeat_runs,
+        };
+        let after = Measurement {
+            rows: after_exec.rows,
+            plan: after_plan,
+            counters: after_exec.counters,
+            columns: var_runner.column_count(),
+            changes: after_exec.changes,
+            total_changes: after_exec.total_changes,
+            executions: repeat_runs,
+        };
+
+        let mut outcome = match repeat_failure {
+            Some(fail) => fail,
+            None => decide(
+                &before,
+                &after,
+                &mut rows.baseline,
+                &mut rows.variant,
+                Hints::default(),
+            ),
+        };
+        let changes_mismatch =
+            before.changes != after.changes || before.total_changes != after.total_changes;
+        if changes_mismatch {
+            outcome.state = ResultState::Mismatch;
+        }
+
+        let (mut judgement, write_info) = if changes_mismatch {
+            (write_changes_mismatch(), None)
+        } else if outcome.state == ResultState::Mismatch {
+            let mut j = Judgement::new(Verdict::Mismatch);
+            j.add("the RETURNING rows do not match, so the row counts are not judged");
+            (j, None)
+        } else if outcome.state == ResultState::Incomparable {
+            let mut j = Judgement::new(Verdict::NotJudged);
+            j.add("the result rows cannot be compared, so the row counts are not judged");
+            (j, None)
+        } else {
+            let (j, info) = judge_write(&before, &after, write_kind, inputs.max_write_increase);
+            (j, Some(info))
+        };
+
+        apply_small_table_policy(
+            check_db.database_mut().expect("check db open"),
+            &mut warnings,
+            &mut judgement,
+            &outcome,
+            inputs,
+            &candidate_table,
+            table_warnings.rows,
+            &before.plan,
+            &mut control,
+        );
+
+        if let Some(db_mut) = var_runner.database_mut() {
+            warnings.bind_dependent_partial_index = db_mut.find_bind_dependent_partial_index(
+                &after.plan,
+                inputs.select_sql,
+                inputs.binds,
+                &mut control,
+            );
+        }
+
+        Ok(Computed {
+            before,
+            after,
+            outcome,
+            report: PairReport {
+                timing: None,
+                sizes,
+                judgement,
+                warnings,
+                write_info,
+                write_runs: repeat_runs,
+            },
+        })
+    })();
+
+    if var_runner.close().is_err() {
+        *cleanup_failed = true;
+    }
+    if base_runner.close().is_err() {
+        *cleanup_failed = true;
+    }
+    check_db.close(Side::Baseline, stderr, cleanup_failed);
+    result
+}
+
+fn open_write_runner(
+    runner: &mut WriteRunner,
+    path: &Path,
+    sql: &str,
+    binds: &[BindArg],
+    side: Side,
+    stderr: &mut dyn Write,
+) -> Result<(), ExitCode> {
+    if let Err(err) = runner.open(path) {
+        let _ = writeln!(
+            stderr,
+            "error: cannot open the {side} '{}' for writing: {}",
+            path.display(),
+            open_error_message(err)
+        );
+        return Err(ExitCode::Rejected);
+    }
+    if let Err(err) = runner.prepare(sql) {
+        let detail = if runner.error_code() != SQLITE_OK {
+            runner.message()
+        } else {
+            check_error_message(err).to_string()
+        };
+        let _ = writeln!(stderr, "error: --write on the {side}: {detail}");
+        return Err(ExitCode::Rejected);
+    }
+    if let Err(err) = runner.bind(binds) {
+        let parameters = runner.bind_parameter_count();
+        let detail = bind_detail(err, binds, parameters);
+        let _ = writeln!(
+            stderr,
+            "error: --bind on the {side}: {detail} (parameters in the write: {parameters}; --bind given: {})",
+            binds.len()
+        );
+        return Err(ExitCode::Rejected);
+    }
+    Ok(())
+}
+
+fn report_write_plan_error(
+    err: ExplainPlanError,
+    runner: &WriteRunner,
+    side: Side,
+    timeout_ms: u64,
+    cancel: Cancellation<'_>,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    match err {
+        ExplainPlanError::Step(StepError::Timeout) => {
+            let _ = writeln!(
+                stderr,
+                "error: --write exceeded the time limit of {timeout_ms} ms on the {side}"
+            );
+            ExitCode::Timeout
+        }
+        ExplainPlanError::Step(StepError::Interrupted) => cancel.report_interrupted(stderr),
+        other => {
+            let detail = if matches!(other, ExplainPlanError::ExplainFailed)
+                && runner.error_code() != SQLITE_OK
+            {
+                runner.message()
+            } else {
+                explain_error_name(other).to_string()
+            };
+            let _ = writeln!(
+                stderr,
+                "error: --write: the query plan could not be read on the {side}: {detail}"
+            );
+            ExitCode::Rejected
+        }
+    }
+}
+
+fn report_write_step_error(
+    err: StepError,
+    runner: &WriteRunner,
+    side: Side,
+    timeout_ms: u64,
+    cancel: Cancellation<'_>,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    match err {
+        StepError::Timeout => {
+            let _ = writeln!(
+                stderr,
+                "error: --write exceeded the time limit of {timeout_ms} ms on the {side}"
+            );
+            ExitCode::Timeout
+        }
+        StepError::Interrupted => cancel.report_interrupted(stderr),
+        StepError::StepFailed => {
+            let _ = writeln!(
+                stderr,
+                "error: --write failed on the {side}: {}",
+                runner.message()
+            );
+            ExitCode::Rejected
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_small_table_policy(
+    db: &mut Db,
+    warnings: &mut Warnings,
+    judgement: &mut Judgement,
+    outcome: &Outcome,
+    inputs: &Inputs<'_>,
+    table: &str,
+    rows: u64,
+    plan: &Plan,
+    control: &mut StepControl<'_>,
+) {
+    let scan = plan.rows.iter().any(|row| bare_scan(&row.detail, table));
+    let target = RerunTarget {
+        command: inputs.command_name,
+        database: inputs.database_path,
+        binding: inputs.d1_binding,
+        select_path: inputs.select_path,
+        write_path: inputs.write_path,
+        index_path: Some(inputs.index_path),
+        manifest_path: None,
+    };
+
+    let mut matched_allowed: Option<String> = None;
+    if warnings.data_too_small {
+        let is_allowed = inputs
+            .allow_small_tables
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(table));
+        if is_allowed {
+            matched_allowed = Some(table.to_string());
+            warnings.allowed_small_tables.push(table.to_string());
+        }
+        attach_small_data(warnings, table, rows, scan, is_allowed, target);
+
+        if outcome.state == ResultState::Match && !inputs.has_seed_data && !is_allowed {
+            judgement.verdict = Verdict::NotJudged;
+            judgement.reasons.clear();
+            let detail = warnings
+                .small_data
+                .as_ref()
+                .expect("small_data attached when data_too_small");
+            judgement.add(format!(
+                "table \"{table}\" has {rows} rows (< 1000) without --seed-data; rerun with `{}` or `{}`",
+                detail.seed_command, detail.allow_command
+            ));
+        }
+    }
+
+    for allowed_name in inputs.allow_small_tables {
+        if matched_allowed
+            .as_deref()
+            .is_some_and(|m| m.eq_ignore_ascii_case(allowed_name))
+        {
+            continue;
+        }
+        let exists = db.table_exists(allowed_name, control).unwrap_or(false);
+        if !exists {
+            warnings.extra.push(ExtraWarning {
+                code: code::ALLOW_SMALL_TABLE_UNKNOWN,
+                message: format!(
+                    "--allow-small-table \"{allowed_name}\" does not match any table in the database; check the spelling"
+                ),
+            });
+        } else {
+            warnings.extra.push(ExtraWarning {
+                code: code::ALLOW_SMALL_TABLE_UNUSED,
+                message: format!(
+                    "--allow-small-table \"{allowed_name}\" was not a small table in this comparison"
+                ),
+            });
+        }
+    }
 }
 
 fn file_size_or_report(path: &Path, side: Side, stderr: &mut dyn Write) -> Result<u64, ExitCode> {
@@ -1081,41 +1612,13 @@ fn diagnostic_failure(
     }
 }
 
-fn note_small_data(
-    warnings: &mut Warnings,
-    inputs: &Inputs<'_>,
-    table: &str,
-    rows: u64,
-    plan: &Plan,
-) {
-    let scan = plan.rows.iter().any(|row| bare_scan(&row.detail, table));
-    if inputs.scale_step {
-        attach_scale_small_data(warnings, table, rows, scan);
-        return;
-    }
-    attach_small_data(
-        warnings,
-        table,
-        rows,
-        scan,
-        ScaleTarget {
-            database: inputs.database_path,
-            binding: inputs.d1_binding,
-            select_path: inputs.select_path,
-            write_path: None,
-            index_path: inputs.index_path,
-            suggested: false,
-        },
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
-    use crate::compare::verdict::{RowVerdict, Side, Verdict};
-    use crate::contract::{ExitCode, code};
+    use crate::compare::verdict::{ResultState, Side};
+    use crate::contract::{ExitCode, Verdict};
     use crate::engine::db::{BindArg, BindValue, StepControl, create_test_database};
     use crate::engine::sandbox::{WorkDir, prepare_copies};
     use crate::sqlite::test_lock;
@@ -1340,15 +1843,13 @@ mod tests {
         .unwrap();
 
         assert!(!cleanup_failed);
-        assert_eq!(computed.outcome.verdict, Verdict::Match);
-        assert_eq!(computed.report.judgement.verdict, RowVerdict::Improved);
+        assert_eq!(computed.outcome.state, ResultState::Match);
+        assert_eq!(computed.report.judgement.verdict, Verdict::Improved);
         assert!(computed.after.counters.rows_read < computed.before.counters.rows_read);
         assert!(computed.report.timing.is_some());
         assert_eq!(computed.report.timing.as_ref().unwrap().rounds, 6);
         assert!(computed.report.warnings.no_analyze_stats);
         assert!(!computed.report.warnings.data_too_small);
-        assert_eq!(computed.report.sql_warnings.len(), 1);
-        assert_eq!(computed.report.sql_warnings[0].code, code::SELECT_STAR);
         assert!(computed.report.sizes.variant >= computed.report.sizes.baseline);
 
         let work2 = WorkDir::create(&dir).unwrap();
@@ -1460,8 +1961,8 @@ mod tests {
             &mut cleanup_failed,
         )
         .unwrap();
-        assert_eq!(computed.outcome.verdict, Verdict::Incomparable);
-        assert_eq!(computed.report.judgement.verdict, RowVerdict::NotJudged);
+        assert_eq!(computed.outcome.state, ResultState::Incomparable);
+        assert_eq!(computed.report.judgement.verdict, Verdict::NotJudged);
         assert!(computed.report.timing.is_none());
         assert!(computed.report.warnings.data_too_small);
         assert!(computed.report.warnings.small_data.is_some());

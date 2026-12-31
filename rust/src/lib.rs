@@ -1,7 +1,12 @@
 pub mod cli;
 pub mod compare;
 pub mod contract;
+pub mod d1;
 pub mod engine;
 pub mod report;
+pub mod seed;
+pub mod skill;
 pub mod sql;
 pub mod sqlite;
+pub mod suggest;
+pub mod write_runner;

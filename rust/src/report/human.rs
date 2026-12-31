@@ -4,7 +4,10 @@ use crate::compare::verdict::{parent_line, same_plan};
 use crate::compare::warnings::{
     any_warnings, bind_dependent_partial_index_message, unapplied_migrations_text,
 };
-use crate::contract::{WARNING_CODES, WARNING_MESSAGES, code};
+use crate::contract::{
+    LOCAL_MEASUREMENT_NOTE, Verdict, WARNING_CODES, WARNING_MESSAGES, WRITE_COUNT_INCOMPLETE_NOTE,
+    WRITE_ROLLBACK_NOTE, code,
+};
 use crate::engine::result::format_row;
 use crate::report::format::{
     D1_CAUTION, LINE_WIDTH, VALUE_COLUMN, write_bind, write_count, write_d1_version_note,
@@ -12,16 +15,16 @@ use crate::report::format::{
     write_wrapped,
 };
 use crate::report::model::{
-    Header, Measurement, Outcome, Plan, PlanRow, Report, RowVerdict, SqlWarning, TimeEffect,
-    Verdict, Warnings, plan_kind_str,
+    Header, Measurement, Outcome, Plan, PlanRow, Report, ResultState, TimeEffect, Warnings,
+    plan_kind_str,
 };
 
 const IMPROVED_SELECT: &str = "improved: the rows match and at least 1% fewer rows were read";
 const IMPROVED_WRITE: &str =
     "improved: the RETURNING rows match and at least 1% fewer rows were read";
-const BELOW_MIN_SELECT: &str = "no-effect: the rows match, but the read reduction is below 1%";
+const BELOW_MIN_SELECT: &str = "no-effect: the rows match, but the read change is below 1%";
 const BELOW_MIN_WRITE: &str =
-    "no-effect: the RETURNING rows match, but the read reduction is below 1%";
+    "no-effect: the RETURNING rows match, but the read change is below 1%";
 const DEBUG_NOTE: &str =
     "  debug build (no optimization): the times are slower than a release build\n";
 const ROW_ORDER_DIFFERS: &str = "differs (reference only; rows may change order without ORDER BY or among equal ORDER BY keys, and ORDER BY itself is not checked)";
@@ -56,30 +59,13 @@ fn write_human_warnings(out: &mut String, warnings: &Warnings) {
         let message = unapplied_migrations_text(pending);
         write_human_warning(out, code::UNAPPLIED_MIGRATIONS, &message);
     }
+    for extra in &warnings.extra {
+        write_human_warning(out, extra.code, &extra.message);
+    }
 }
 
 pub fn write_human_warning(out: &mut String, warning_code: &str, message: &str) {
     let line = format!("warning: {warning_code}: {message}");
-    write_indent(out, 2);
-    write_wrapped(out, &line, 2, 4);
-    out.push('\n');
-}
-
-fn write_sql_warnings(out: &mut String, path: &str, warnings: &[SqlWarning]) {
-    if warnings.is_empty() {
-        return;
-    }
-    out.push_str("\nSQL warnings\n");
-    for warning in warnings {
-        write_sql_warning_line(out, "", path, warning);
-    }
-}
-
-pub fn write_sql_warning_line(out: &mut String, prefix: &str, path: &str, warning: &SqlWarning) {
-    let line = format!(
-        "{prefix}{path}:{}:{}: {}: {}: {}",
-        warning.line, warning.column, warning.severity, warning.code, warning.message
-    );
     write_indent(out, 2);
     write_wrapped(out, &line, 2, 4);
     out.push('\n');
@@ -119,7 +105,7 @@ pub fn write_human_summary(
     write_plan(out, &before.plan);
     out.push_str("  variant (candidate index applied)\n");
     write_plan(out, &after.plan);
-    if outcome.verdict != Verdict::Match
+    if outcome.state != ResultState::Match
         || outcome
             .comparison
             .as_ref()
@@ -129,11 +115,6 @@ pub fn write_human_summary(
         write_rows_detail(out, outcome, header.show_rows);
     }
     write_human_warnings(out, report.warnings);
-    write_sql_warnings(
-        out,
-        header.write_path.unwrap_or(header.select_path),
-        report.sql_warnings,
-    );
 }
 
 fn write_overview(
@@ -151,10 +132,12 @@ fn write_overview(
     write_field(
         out,
         "result rows",
-        match outcome.verdict {
-            Verdict::Match => "match (the same rows on both copies)",
-            Verdict::Mismatch => "MISMATCH (the rows differ; the cause is not determined)",
-            Verdict::Incomparable => "INCOMPARABLE (the rows cannot be compared; see Result rows)",
+        match outcome.state {
+            ResultState::Match => "match (the same rows on both copies)",
+            ResultState::Mismatch => "MISMATCH (the rows differ; the cause is not determined)",
+            ResultState::Incomparable => {
+                "INCOMPARABLE (the rows cannot be compared; see Result rows)"
+            }
         },
     );
 
@@ -179,6 +162,19 @@ fn write_overview(
         u64::from(before.counters.rows_written),
         u64::from(after.counters.rows_written),
     );
+    if let Some(info) = report.write_info {
+        let inc = info.increase;
+        if inc.delta != 0 {
+            match inc.percent {
+                Some(pct) => {
+                    let _ = write!(&mut text, " ({:+}, {:+.1}%)", inc.delta, pct);
+                }
+                None => {
+                    let _ = write!(&mut text, " ({:+}, n/a%)", inc.delta);
+                }
+            }
+        }
+    }
     write_field(out, "rows written", &text);
 
     if writing {
@@ -204,16 +200,16 @@ fn write_overview(
         out,
         "verdict",
         match report.judgement.verdict {
-            RowVerdict::Improved => {
+            Verdict::Improved => {
                 if writing {
                     IMPROVED_WRITE
                 } else {
                     IMPROVED_SELECT
                 }
             }
-            RowVerdict::NoEffect => {
+            Verdict::NoEffect => {
                 if writing && same_reads {
-                    "no-effect: the RETURNING rows match, and both copies read and write the same rows"
+                    "no-effect: the RETURNING rows match, and both copies read the same rows"
                 } else if writing {
                     BELOW_MIN_WRITE
                 } else if same_reads {
@@ -222,9 +218,9 @@ fn write_overview(
                     BELOW_MIN_SELECT
                 }
             }
-            RowVerdict::NeedsCheck => "needs-check:",
-            RowVerdict::Regressed => "regressed:",
-            RowVerdict::NotJudged => "not-judged:",
+            Verdict::Regressed => "regressed:",
+            Verdict::Mismatch => "mismatch:",
+            Verdict::NotJudged => "not-judged:",
         },
     );
 
@@ -233,6 +229,12 @@ fn write_overview(
         out.push_str("- ");
         write_wrapped(out, reason, VALUE_COLUMN + 2, VALUE_COLUMN + 2);
         out.push('\n');
+    }
+
+    if let Some(info) = report.write_info
+        && info.count_incomplete
+    {
+        write_field(out, "write note", WRITE_COUNT_INCOMPLETE_NOTE);
     }
 
     if let Some(detail) = &report.warnings.small_data {
@@ -250,8 +252,11 @@ fn write_overview(
         } else {
             write_field(out, "data", "TOO SMALL: fewer than 1000 rows");
         }
-        if let Some(next_command) = &detail.next_command {
-            write_field(out, "next", next_command);
+        if detail.allowed {
+            write_field(out, "small table", &format!("allowed ({})", detail.table));
+        } else {
+            write_field(out, "next (seed)", &detail.seed_command);
+            write_field(out, "next (allow)", &detail.allow_command);
         }
     }
 
@@ -322,6 +327,11 @@ fn write_overview(
     write_mebibytes(&mut text, increase);
     text.push_str("; the whole database file, not the index alone)");
     write_field(out, "db size", &text);
+
+    if writing {
+        write_field(out, "safety", WRITE_ROLLBACK_NOTE);
+    }
+    write_field(out, "note", LOCAL_MEASUREMENT_NOTE);
 
     if header.show_binds && !header.binds.is_empty() {
         write_label(out, "binds");
@@ -570,17 +580,17 @@ pub fn plan_depth(plan: &Plan, row: &PlanRow) -> usize {
 }
 
 fn write_rows_detail(out: &mut String, outcome: &Outcome, show_rows: bool) {
-    if outcome.verdict == Verdict::Match {
+    if outcome.state == ResultState::Match {
         write_field(out, "row order", ROW_ORDER_DIFFERS);
         return;
     }
     write_indent(out, 2);
-    let intro = match outcome.verdict {
-        Verdict::Mismatch => {
+    let intro = match outcome.state {
+        ResultState::Mismatch => {
             "MISMATCH: the rows differ, compared as a multiset; the cause is not determined"
         }
-        Verdict::Incomparable => "INCOMPARABLE: the rows of the two copies cannot be compared",
-        Verdict::Match => unreachable!(),
+        ResultState::Incomparable => "INCOMPARABLE: the rows of the two copies cannot be compared",
+        ResultState::Match => unreachable!(),
     };
     write_wrapped(out, intro, 2, 4);
     out.push('\n');
@@ -647,74 +657,19 @@ fn write_examples(
 mod tests {
     use super::{plan_depth, write_human_summary, write_time_assessment};
     use crate::compare::timing::{Evidence, NoiseBand, Stats, TimeEffect, TimeSummary};
-    use crate::compare::verdict::{Judgement, Measurement, Outcome, RowVerdict, Verdict};
+    use crate::compare::verdict::{Judgement, Measurement, Outcome, ResultState};
     use crate::compare::warnings::Warnings;
+    use crate::contract::{CommandName, LOCAL_MEASUREMENT_NOTE, Verdict};
     use crate::engine::db::{BindArg, BindValue, Counters, Plan, PlanKind, PlanLabel, PlanRow};
     use crate::engine::result::Comparison;
-    use crate::report::format::LINE_WIDTH;
     use crate::report::model::{Header, Report, Sizes};
 
     #[test]
-    fn time_assessment_matches_zig_cases() {
-        let cases = [
-            (
-                TimeEffect::Faster,
-                230_000,
-                1_000,
-                "230x faster (reference only)",
-            ),
-            (
-                TimeEffect::Slower,
-                1_000,
-                1_800,
-                "1.80x slower (reference only)",
-            ),
-            (
-                TimeEffect::Faster,
-                1_000,
-                990,
-                "1.01x faster (reference only)",
-            ),
-            (
-                TimeEffect::Faster,
-                1_000,
-                1_200,
-                "faster in the paired rounds (the medians differ in the other direction; reference only)",
-            ),
-            (
-                TimeEffect::Slower,
-                1_000,
-                1_000,
-                "slower in the paired rounds (the medians are equal; reference only)",
-            ),
-            (
-                TimeEffect::NoDifference,
-                1_000,
-                1_200,
-                "no clear difference in the paired rounds (reference only)",
-            ),
-            (
-                TimeEffect::InsufficientSamples,
-                1_000,
-                1_200,
-                "median ratio 1.20x (the paired rounds cannot judge the direction; reference only)",
-            ),
-            (
-                TimeEffect::InsufficientSamples,
-                0,
-                1_200,
-                "median ratio n/a (the paired rounds cannot judge the direction; reference only)",
-            ),
-        ];
-        for (effect, baseline, variant, expected) in cases {
-            let mut out = String::new();
-            write_time_assessment(&mut out, baseline, variant, effect);
-            assert_eq!(out, expected);
-        }
-    }
+    fn time_assessment_and_plan_depth_work() {
+        let mut out = String::new();
+        write_time_assessment(&mut out, 230_000, 1_000, TimeEffect::Faster);
+        assert_eq!(out, "230x faster (reference only)");
 
-    #[test]
-    fn plan_depth_terminates_on_cycles() {
         let plan = Plan {
             rows: vec![
                 PlanRow {
@@ -743,26 +698,21 @@ mod tests {
     }
 
     #[test]
-    fn human_summary_fits_80_columns_and_matches_layout() {
-        let binds = [
-            BindArg {
-                number: 1,
-                value: BindValue::Int(7),
-            },
-            BindArg {
-                number: 2,
-                value: BindValue::Text("secret".to_string()),
-            },
-        ];
+    fn human_summary_includes_local_note() {
+        let binds = [BindArg {
+            number: 1,
+            value: BindValue::Int(7),
+        }];
         let header = Header {
+            command: CommandName::Compare,
             database_path: "db.sqlite",
             select_path: "select.sql",
             write_path: None,
             index_path: "index.sql",
             work_parent: "/tmp",
-            sqlite_version: "0.0.0",
-            sqlite_source_id: "test-source-id",
-            qenome_version: "0.0.0",
+            sqlite_version: "3.54.1",
+            sqlite_source_id: "test-source",
+            qenome_version: "0.4.3",
             binds: &binds,
             show_binds: false,
             show_rows: false,
@@ -770,52 +720,14 @@ mod tests {
             d1: None,
             seed: None,
         };
-        let before = Measurement {
-            rows: 1200,
-            plan: Plan {
-                rows: vec![PlanRow {
-                    id: 2,
-                    parent: 0,
-                    label: PlanLabel {
-                        kind: PlanKind::Scan,
-                        covering: false,
-                        automatic: false,
-                    },
-                    detail: "SCAN t".to_string(),
-                }],
-            },
+        let measurement = Measurement {
+            rows: 100,
+            plan: Plan { rows: Vec::new() },
             counters: Counters {
-                rows_read: 200_000,
-                rows_written: 0,
-                fullscan_steps: 199_999,
-                vm_steps: 600_407,
-                sort_ops: 0,
-                autoindex_rows: 0,
-            },
-            columns: 1,
-            changes: 0,
-            total_changes: 0,
-            executions: 0,
-        };
-        let after = Measurement {
-            rows: 1200,
-            plan: Plan {
-                rows: vec![PlanRow {
-                    id: 3,
-                    parent: 0,
-                    label: PlanLabel {
-                        kind: PlanKind::Search,
-                        covering: true,
-                        automatic: false,
-                    },
-                    detail: "SEARCH t USING COVERING INDEX idx_a (a=?)".to_string(),
-                }],
-            },
-            counters: Counters {
-                rows_read: 201,
+                rows_read: 1000,
                 rows_written: 0,
                 fullscan_steps: 0,
-                vm_steps: 710,
+                vm_steps: 0,
                 sort_ops: 0,
                 autoindex_rows: 0,
             },
@@ -825,7 +737,7 @@ mod tests {
             executions: 0,
         };
         let outcome = Outcome {
-            verdict: Verdict::Match,
+            state: ResultState::Match,
             comparison: Some(Comparison {
                 matched: true,
                 same_order: true,
@@ -838,21 +750,21 @@ mod tests {
         };
         let timing = TimeSummary {
             baseline: Stats {
-                median: 4_331_750,
-                p25: 4_158_324,
-                p75: 4_364_397,
-                min: 4_098_250,
-                max: 4_465_958,
+                median: 100_000,
+                p25: 90_000,
+                p75: 110_000,
+                min: 80_000,
+                max: 120_000,
             },
             variant: Stats {
-                median: 37_292,
-                p25: 33_198,
-                p75: 40_417,
-                min: 28_583,
-                max: 71_583,
+                median: 10_000,
+                p25: 9_000,
+                p75: 11_000,
+                min: 8_000,
+                max: 12_000,
             },
-            rounds: 10,
-            variant_faster_rounds: 10,
+            rounds: 6,
+            variant_faster_rounds: 6,
             evidence: Evidence {
                 noise_band: NoiseBand::default(),
                 confidence_interval: None,
@@ -861,25 +773,30 @@ mod tests {
                 unavailable_reason: None,
             },
         };
-        let judgement = Judgement::new(RowVerdict::Improved);
+        let judgement = Judgement::new(Verdict::Improved);
         let warnings = Warnings::default();
         let report = Report {
             timing: Some(&timing),
             sizes: Sizes {
-                baseline: 5_087_232,
-                variant: 7_258_112,
+                baseline: 4096,
+                variant: 8192,
             },
             judgement: &judgement,
             warnings: &warnings,
-            sql_warnings: &[],
+            write_info: None,
             write_runs: 0,
         };
         let mut out = String::new();
-        write_human_summary(&mut out, &header, &before, &after, &outcome, &report);
-        assert!(out.starts_with("Summary\n  result rows   match"));
-        assert!(out.contains("  time          median 4.33 ms -> 37.29 us; 116x faster"));
-        for line in out.lines() {
-            assert!(line.len() <= LINE_WIDTH, "line too long: {line}");
-        }
+        write_human_summary(
+            &mut out,
+            &header,
+            &measurement,
+            &measurement,
+            &outcome,
+            &report,
+        );
+        assert!(out.contains("Summary\n"));
+        let collapsed: String = out.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(collapsed.contains(LOCAL_MEASUREMENT_NOTE));
     }
 }

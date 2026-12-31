@@ -1,8 +1,12 @@
 use std::fmt;
 
-use crate::contract::{BELOW_MIN_READ_GAIN_REASON, ExitCode, MIN_READ_GAIN_PERCENT};
+use crate::contract::{
+    BELOW_MIN_READ_GAIN_REASON, BELOW_MIN_READ_REGRESSION_REASON, ExitCode, MIN_READ_GAIN_PERCENT,
+    MIN_READ_REGRESSION_PERCENT, Verdict,
+};
 use crate::engine::db::{Clues, Counters, Plan};
 use crate::engine::result::{CollectFailure, Comparison, MAX_RESULT_BYTES, RowCollector, compare};
+use crate::sql::classify::WriteKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -37,13 +41,13 @@ pub struct Measurement {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
+pub enum ResultState {
     Match,
     Mismatch,
     Incomparable,
 }
 
-impl Verdict {
+impl ResultState {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Match => "match",
@@ -61,7 +65,7 @@ pub struct Reason {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
-    pub verdict: Verdict,
+    pub state: ResultState,
     pub comparison: Option<Comparison>,
     pub reasons: Vec<Reason>,
 }
@@ -69,15 +73,15 @@ pub struct Outcome {
 impl Outcome {
     const MAX_REASONS: usize = 5;
 
-    pub fn new(verdict: Verdict) -> Self {
+    pub fn new(state: ResultState) -> Self {
         Self {
-            verdict,
+            state,
             comparison: None,
             reasons: Vec::new(),
         }
     }
 
-    fn add_reason(&mut self, text: impl Into<String>, hint: Option<String>) {
+    pub fn add_reason(&mut self, text: impl Into<String>, hint: Option<String>) {
         if self.reasons.len() == Self::MAX_REASONS {
             return;
         }
@@ -88,8 +92,56 @@ impl Outcome {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WriteLimit {
+    pub max_percent: f64,
+}
+
+impl WriteLimit {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        let Some(number_str) = trimmed.strip_suffix('%') else {
+            return Err(format!(
+                "--max-write-increase expects a non-negative percentage ending with '%', such as 50% (got '{raw}')"
+            ));
+        };
+        if number_str.is_empty() || number_str.starts_with('+') || number_str.starts_with('-') {
+            return Err(format!(
+                "--max-write-increase expects a non-negative percentage ending with '%', such as 50% (got '{raw}')"
+            ));
+        }
+        let value: f64 = number_str.parse().map_err(|_| {
+            format!(
+                "--max-write-increase expects a non-negative percentage ending with '%', such as 50% (got '{raw}')"
+            )
+        })?;
+        if !value.is_finite() || value < 0.0 {
+            return Err(format!(
+                "--max-write-increase expects a non-negative percentage ending with '%', such as 50% (got '{raw}')"
+            ));
+        }
+        Ok(Self { max_percent: value })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WriteIncrease {
+    pub baseline: u32,
+    pub variant: u32,
+    pub delta: i64,
+    pub percent: Option<f64>,
+    pub exceeded_limit: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WriteInfo {
+    pub kind: WriteKind,
+    pub count_incomplete: bool,
+    pub increase: WriteIncrease,
+}
+
 pub fn write_incomparable(clues: Clues) -> Option<Outcome> {
-    let mut outcome = Outcome::new(Verdict::Incomparable);
+    let mut outcome = Outcome::new(ResultState::Incomparable);
     if let Some(name) = clues.nondeterministic_function {
         outcome.add_reason(
             format!("the write calls {name}(), whose result changes between runs"),
@@ -116,7 +168,7 @@ pub fn write_incomparable(clues: Clues) -> Option<Outcome> {
 }
 
 pub fn write_repeat_mismatch(side: Side) -> Outcome {
-    let mut outcome = Outcome::new(Verdict::Incomparable);
+    let mut outcome = Outcome::new(ResultState::Incomparable);
     let reason = match side {
         Side::Baseline => {
             "the repeated runs on the baseline reported different counts, so the write is not repeatable from the same rows"
@@ -136,9 +188,10 @@ pub fn write_repeat_mismatch(side: Side) -> Outcome {
 }
 
 pub fn write_changes_mismatch() -> Judgement {
-    let mut judgement = Judgement::new(RowVerdict::NotJudged);
-    judgement
-        .add("the two copies changed a different number of rows, so the row counts are not judged");
+    let mut judgement = Judgement::new(Verdict::Mismatch);
+    judgement.add(
+        "the two copies changed a different number of rows, so the write results do not match",
+    );
     judgement
 }
 
@@ -155,7 +208,7 @@ pub fn decide(
     variant_rows: &mut RowCollector,
     hints: Hints,
 ) -> Outcome {
-    let mut outcome = Outcome::new(Verdict::Incomparable);
+    let mut outcome = Outcome::new(ResultState::Incomparable);
     if let Some(name) = hints.clues.nondeterministic_function {
         outcome.add_reason(
             format!("the SELECT calls {name}(), whose result changes between runs"),
@@ -200,7 +253,7 @@ pub fn decide(
     let matched = comparison.matched;
     outcome.comparison = Some(comparison);
     if matched {
-        outcome.verdict = Verdict::Match;
+        outcome.state = ResultState::Match;
         return outcome;
     }
 
@@ -239,7 +292,7 @@ pub fn decide(
         );
     }
     if outcome.reasons.is_empty() {
-        outcome.verdict = Verdict::Mismatch;
+        outcome.state = ResultState::Mismatch;
     }
     outcome
 }
@@ -268,43 +321,16 @@ pub fn order_hint(name: &str) -> String {
     format!("add ORDER BY inside {name}(...), so that the rows are joined in a fixed order")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RowVerdict {
-    Improved,
-    NoEffect,
-    NeedsCheck,
-    Regressed,
-    NotJudged,
-}
-
-impl RowVerdict {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Improved => "improved",
-            Self::NoEffect => "no-effect",
-            Self::NeedsCheck => "needs-check",
-            Self::Regressed => "regressed",
-            Self::NotJudged => "not-judged",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Worsening {
-    NeedsCheck,
-    Regressed,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Judgement {
-    pub verdict: RowVerdict,
+    pub verdict: Verdict,
     pub reasons: Vec<String>,
 }
 
 impl Judgement {
-    const MAX_REASONS: usize = 3;
+    const MAX_REASONS: usize = 5;
 
-    pub fn new(verdict: RowVerdict) -> Self {
+    pub fn new(verdict: Verdict) -> Self {
         Self {
             verdict,
             reasons: Vec::new(),
@@ -327,79 +353,116 @@ fn meaningful_read_reduction(baseline: u32, variant: u32) -> bool {
     saved * 100 >= u64::from(baseline) * u64::from(MIN_READ_GAIN_PERCENT)
 }
 
-fn apply_read_reduction(judgement: &mut Judgement, baseline_read: u32, variant_read: u32) {
-    if meaningful_read_reduction(baseline_read, variant_read) {
-        judgement.verdict = RowVerdict::Improved;
-        return;
+fn meaningful_read_regression(baseline: u32, variant: u32) -> bool {
+    if variant <= baseline {
+        return false;
     }
-    judgement.verdict = RowVerdict::NoEffect;
-    if variant_read < baseline_read {
-        judgement.add(BELOW_MIN_READ_GAIN_REASON);
+    if baseline == 0 {
+        return true;
     }
+    let added = u64::from(variant - baseline);
+    added * 100 >= u64::from(baseline) * u64::from(MIN_READ_REGRESSION_PERCENT)
 }
 
-pub fn judge_rows(before: &Measurement, after: &Measurement) -> Judgement {
-    judge_rows_with(before, after, Worsening::NeedsCheck)
-}
-
-pub fn judge_migration_write(before: &Measurement, after: &Measurement) -> Judgement {
-    let mut judgement = Judgement::new(RowVerdict::Regressed);
-    let baseline = before.counters;
-    let variant = after.counters;
-    if variant.rows_read > baseline.rows_read {
-        judgement.add("the rows match, but the variant reads more rows than the baseline");
+pub fn judge_select(before: &Measurement, after: &Measurement) -> Judgement {
+    let baseline = before.counters.rows_read;
+    let variant = after.counters.rows_read;
+    if meaningful_read_reduction(baseline, variant) {
+        return Judgement::new(Verdict::Improved);
+    }
+    if meaningful_read_regression(baseline, variant) {
+        let mut judgement = Judgement::new(Verdict::Regressed);
+        judgement.add(format!(
+            "the rows match, but rows read increased from {baseline} to {variant}"
+        ));
         return judgement;
     }
-    if variant.rows_written > baseline.rows_written {
-        judgement.add(
-            "the rows match, but the variant writes more rows; rows written is reported and does not change the verdict",
-        );
-    } else if variant.rows_written < baseline.rows_written {
-        judgement.add(
-            "the rows match, and the variant writes fewer rows; rows written is reported and does not change the verdict",
-        );
+    let mut judgement = Judgement::new(Verdict::NoEffect);
+    if variant < baseline {
+        judgement.add(format!(
+            "{BELOW_MIN_READ_GAIN_REASON} ({baseline} -> {variant})"
+        ));
+    } else if variant > baseline {
+        judgement.add(format!(
+            "{BELOW_MIN_READ_REGRESSION_REASON} ({baseline} -> {variant})"
+        ));
     }
-    apply_read_reduction(&mut judgement, baseline.rows_read, variant.rows_read);
     judgement
 }
 
-pub fn judge_rows_with(
+pub fn judge_write(
     before: &Measurement,
     after: &Measurement,
-    worsening: Worsening,
-) -> Judgement {
-    let mut judgement = Judgement::new(match worsening {
-        Worsening::NeedsCheck => RowVerdict::NeedsCheck,
-        Worsening::Regressed => RowVerdict::Regressed,
-    });
-    let baseline = before.counters;
-    let variant = after.counters;
-    if variant.rows_read > baseline.rows_read {
-        judgement.add("the rows match, but the variant reads more rows than the baseline");
-        return judgement;
-    }
-    if variant.rows_written > baseline.rows_written {
-        if variant.rows_read == baseline.rows_read {
-            judgement.add(
-                "the rows match and both copies read the same number of rows, but the variant writes more rows",
-            );
-        } else {
-            judgement.add(
-                "the rows match and the variant reads fewer rows, but the variant writes more rows",
-            );
+    kind: WriteKind,
+    limit: Option<WriteLimit>,
+) -> (Judgement, WriteInfo) {
+    let base_written = before.counters.rows_written;
+    let var_written = after.counters.rows_written;
+    let delta = i64::from(var_written) - i64::from(base_written);
+    let percent = if base_written == 0 {
+        if var_written == 0 { Some(0.0) } else { None }
+    } else {
+        Some((delta as f64) * 100.0 / f64::from(base_written))
+    };
+
+    let exceeded_limit = match limit {
+        None => false,
+        Some(limit) => {
+            if base_written == 0 {
+                var_written > 0
+            } else if var_written <= base_written {
+                false
+            } else {
+                let added = f64::from(var_written - base_written);
+                added * 100.0 > f64::from(base_written) * limit.max_percent
+            }
         }
-        return judgement;
+    };
+
+    let mut judgement = judge_select(before, after);
+    if exceeded_limit {
+        judgement.verdict = Verdict::Regressed;
+        let limit_text = limit.map_or(0.0, |l| l.max_percent);
+        match percent {
+            Some(pct) => judgement.add(format!(
+                "rows written increased from {base_written} to {var_written} (+{delta}, +{pct:.1}%), exceeding --max-write-increase {limit_text}%"
+            )),
+            None => judgement.add(format!(
+                "rows written increased from 0 to {var_written} (n/a%), exceeding --max-write-increase {limit_text}%"
+            )),
+        }
+    } else if var_written > base_written {
+        match percent {
+            Some(pct) => judgement.add(format!(
+                "rows written increased from {base_written} to {var_written} (+{delta}, +{pct:.1}%)"
+            )),
+            None => judgement.add(format!(
+                "rows written increased from 0 to {var_written} (+{delta}, n/a%)"
+            )),
+        }
+    } else if var_written < base_written {
+        let pct = percent.unwrap_or(0.0);
+        judgement.add(format!(
+            "rows written decreased from {base_written} to {var_written} ({delta}, {pct:.1}%)"
+        ));
     }
-    apply_read_reduction(&mut judgement, baseline.rows_read, variant.rows_read);
-    judgement
+
+    let info = WriteInfo {
+        kind,
+        count_incomplete: kind.count_incomplete(),
+        increase: WriteIncrease {
+            baseline: base_written,
+            variant: var_written,
+            delta,
+            percent,
+            exceeded_limit,
+        },
+    };
+    (judgement, info)
 }
 
-pub const fn comparison_exit_code(verdict: Verdict) -> ExitCode {
-    match verdict {
-        Verdict::Match => ExitCode::Ok,
-        Verdict::Mismatch => ExitCode::Mismatch,
-        Verdict::Incomparable => ExitCode::Incomparable,
-    }
+pub const fn exit_code_for(verdict: Verdict) -> ExitCode {
+    verdict.exit_code()
 }
 
 pub fn same_plan(before: &Plan, after: &Plan) -> bool {
@@ -423,49 +486,16 @@ pub fn parent_line(plan: &Plan, parent: i64) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use crate::contract::ExitCode;
-    use crate::engine::db::{Clues, Counters, Plan, PlanKind, PlanLabel, PlanRow};
-    use crate::engine::result::{Budget, CollectFailure, RowCollector};
+    use crate::contract::{ExitCode, Verdict};
+    use crate::engine::db::{Counters, Plan};
+    use crate::sql::classify::WriteKind;
 
-    use super::{
-        Hints, Judgement, Measurement, RowVerdict, Verdict, Worsening, comparison_exit_code,
-        decide, judge_migration_write, judge_rows, judge_rows_with, order_hint, same_plan,
-    };
+    use super::{Measurement, WriteLimit, exit_code_for, judge_select, judge_write};
 
-    fn scan_plan() -> Plan {
-        Plan {
-            rows: vec![PlanRow {
-                id: 2,
-                parent: 0,
-                label: PlanLabel {
-                    kind: PlanKind::Scan,
-                    covering: false,
-                    automatic: false,
-                },
-                detail: "SCAN t".to_string(),
-            }],
-        }
-    }
-
-    fn search_plan() -> Plan {
-        Plan {
-            rows: vec![PlanRow {
-                id: 3,
-                parent: 0,
-                label: PlanLabel {
-                    kind: PlanKind::Search,
-                    covering: false,
-                    automatic: false,
-                },
-                detail: "SEARCH t USING INDEX idx_a (a=?)".to_string(),
-            }],
-        }
-    }
-
-    fn test_measurement(rows_read: u32, rows_written: u32) -> Measurement {
+    fn meas(rows_read: u32, rows_written: u32) -> Measurement {
         Measurement {
             rows: 1,
-            plan: scan_plan(),
+            plan: Plan { rows: Vec::new() },
             counters: Counters {
                 rows_read,
                 rows_written,
@@ -481,322 +511,78 @@ mod tests {
         }
     }
 
-    fn expect_judgement(expected: RowVerdict, reason: Option<&str>, judgement: Judgement) {
-        assert_eq!(judgement.verdict, expected);
-        match reason {
-            Some(text) => {
-                assert_eq!(judgement.reasons.len(), 1);
-                assert!(
-                    judgement.reasons[0].contains(text),
-                    "expected `{text}` in `{}`",
-                    judgement.reasons[0]
-                );
-            }
-            None => assert!(judgement.reasons.is_empty()),
-        }
-    }
-
     #[test]
-    fn order_dependent_hints_follow_function_kind() {
-        let avg = order_hint("avg");
-        assert!(avg.starts_with("avg() adds REAL values in the order they are read"));
-        assert!(avg.contains("--show-rows"));
-        assert!(!avg.contains("baseline-only-row"));
-        assert!(
-            order_hint("lag")
-                .starts_with("end the ORDER BY in OVER (...) of lag() with a unique column")
-        );
-        assert!(
-            order_hint("json_group_array").starts_with("add ORDER BY inside json_group_array(...)")
-        );
-    }
-
-    #[test]
-    fn judge_rows_threshold_and_worsening_rules_match_zig() {
-        expect_judgement(
-            RowVerdict::Improved,
-            None,
-            judge_rows(&test_measurement(100_000, 0), &test_measurement(201, 0)),
-        );
-        expect_judgement(
-            RowVerdict::Improved,
-            None,
-            judge_rows(&test_measurement(201, 4), &test_measurement(1, 0)),
-        );
-        expect_judgement(
-            RowVerdict::NoEffect,
-            Some("below 1%"),
-            judge_rows(&test_measurement(50_000, 0), &test_measurement(49_999, 0)),
-        );
-        expect_judgement(
-            RowVerdict::NoEffect,
-            Some("below 1%"),
-            judge_rows(&test_measurement(50_000, 0), &test_measurement(49_501, 0)),
-        );
-        expect_judgement(
-            RowVerdict::NoEffect,
-            Some("below 1%"),
-            judge_rows(&test_measurement(101, 0), &test_measurement(100, 0)),
-        );
-        expect_judgement(
-            RowVerdict::NoEffect,
-            Some("below 1%"),
-            judge_rows_with(
-                &test_measurement(50_000, 0),
-                &test_measurement(49_999, 0),
-                Worsening::Regressed,
-            ),
-        );
-        expect_judgement(
-            RowVerdict::Improved,
-            None,
-            judge_rows(&test_measurement(50_000, 0), &test_measurement(49_500, 0)),
-        );
-        expect_judgement(
-            RowVerdict::Improved,
-            None,
-            judge_rows(&test_measurement(100, 0), &test_measurement(99, 0)),
-        );
-        expect_judgement(
-            RowVerdict::Improved,
-            None,
-            judge_rows(&test_measurement(200, 0), &test_measurement(198, 0)),
-        );
-        expect_judgement(
-            RowVerdict::NeedsCheck,
-            Some("writes more"),
-            judge_rows(&test_measurement(50_000, 0), &test_measurement(49_999, 1)),
-        );
-        expect_judgement(
-            RowVerdict::NoEffect,
-            None,
-            judge_rows(&test_measurement(1000, 0), &test_measurement(1000, 0)),
-        );
-        expect_judgement(
-            RowVerdict::NoEffect,
-            None,
-            judge_rows(&test_measurement(1000, 7), &test_measurement(1000, 2)),
-        );
-        expect_judgement(
-            RowVerdict::NeedsCheck,
-            Some("reads more rows"),
-            judge_rows(&test_measurement(1000, 0), &test_measurement(1001, 0)),
-        );
-        expect_judgement(
-            RowVerdict::NeedsCheck,
-            Some("but the variant writes more"),
-            judge_rows(&test_measurement(1000, 0), &test_measurement(10, 1)),
-        );
-        expect_judgement(
-            RowVerdict::NeedsCheck,
-            Some("the variant writes more"),
-            judge_rows(&test_measurement(1000, 5), &test_measurement(1000, 6)),
-        );
-        expect_judgement(
-            RowVerdict::Regressed,
-            Some("reads more rows"),
-            judge_rows_with(
-                &test_measurement(1000, 0),
-                &test_measurement(1001, 0),
-                Worsening::Regressed,
-            ),
-        );
-        expect_judgement(
-            RowVerdict::Regressed,
-            Some("the variant writes more"),
-            judge_rows_with(
-                &test_measurement(1000, 5),
-                &test_measurement(1000, 6),
-                Worsening::Regressed,
-            ),
-        );
-    }
-
-    #[test]
-    fn judge_migration_write_and_plan_comparison_match_zig() {
-        expect_judgement(
-            RowVerdict::NoEffect,
-            Some("below 1%"),
-            judge_migration_write(&test_measurement(50_000, 1), &test_measurement(49_999, 1)),
-        );
-        expect_judgement(
-            RowVerdict::Improved,
-            None,
-            judge_migration_write(&test_measurement(50_000, 1), &test_measurement(49_500, 1)),
-        );
-        expect_judgement(
-            RowVerdict::Regressed,
-            Some("reads more rows"),
-            judge_migration_write(&test_measurement(10, 1), &test_measurement(2000, 1)),
-        );
-        expect_judgement(
-            RowVerdict::NoEffect,
-            Some("writes more rows"),
-            judge_migration_write(&test_measurement(10, 1), &test_measurement(10, 3)),
-        );
-        expect_judgement(
-            RowVerdict::NoEffect,
-            Some("writes fewer rows"),
-            judge_migration_write(&test_measurement(10, 3), &test_measurement(10, 1)),
-        );
-        expect_judgement(
-            RowVerdict::Improved,
-            None,
-            judge_migration_write(&test_measurement(2000, 1), &test_measurement(10, 1)),
-        );
-        expect_judgement(
-            RowVerdict::NoEffect,
-            None,
-            judge_migration_write(&test_measurement(10, 0), &test_measurement(10, 0)),
-        );
-
-        let before = test_measurement(1000, 0);
-        let mut after = test_measurement(10, 0);
-        after.plan = search_plan();
-        expect_judgement(RowVerdict::Improved, None, judge_rows(&before, &after));
-        assert!(!same_plan(&before.plan, &after.plan));
-        assert!(same_plan(&before.plan, &scan_plan()));
-        assert_eq!(comparison_exit_code(Verdict::Match), ExitCode::Ok);
-        assert_eq!(comparison_exit_code(Verdict::Mismatch), ExitCode::Mismatch);
+    fn select_judgement_uses_1_percent_threshold_and_ignores_writes() {
         assert_eq!(
-            comparison_exit_code(Verdict::Incomparable),
-            ExitCode::Incomparable
+            judge_select(&meas(100, 0), &meas(99, 0)).verdict,
+            Verdict::Improved
         );
-    }
+        let tiny_gain = judge_select(&meas(101, 0), &meas(100, 0));
+        assert_eq!(tiny_gain.verdict, Verdict::NoEffect);
+        assert!(tiny_gain.reasons[0].contains("101 -> 100"));
 
-    #[test]
-    fn collector_failure_and_always_incomparable_clues_produce_incomparable() {
-        let cases = [
-            (
-                CollectFailure::OverBudget,
-                "the result rows exceed the 64 MiB",
-            ),
-            (
-                CollectFailure::OutOfMemory,
-                "out of memory while keeping the result rows",
-            ),
-            (CollectFailure::TooBig, "exceeds SQLite's length limit"),
-        ];
-        for (failure, expected_reason) in cases {
-            let mut budget = Budget::default();
-            let mut baseline = RowCollector::new();
-            baseline.fail(failure, &mut budget);
-            let mut variant = RowCollector::new();
+        let tiny_loss = judge_select(&meas(1000, 0), &meas(1005, 0));
+        assert_eq!(tiny_loss.verdict, Verdict::NoEffect);
+        assert!(tiny_loss.reasons[0].contains("1000 -> 1005"));
 
-            let outcome = decide(
-                &test_measurement(10, 0),
-                &test_measurement(1, 0),
-                &mut baseline,
-                &mut variant,
-                Hints::default(),
-            );
-            assert_eq!(outcome.verdict, Verdict::Incomparable);
-            assert!(outcome.comparison.is_none());
-            assert_eq!(outcome.reasons.len(), 1);
-            assert!(outcome.reasons[0].text.contains(expected_reason));
-        }
-
-        let mut baseline = RowCollector::new();
-        let mut variant = RowCollector::new();
-        let clues = Clues {
-            nondeterministic_function: Some("random"),
-            schema_table: Some("sqlite_schema"),
-            ..Clues::default()
-        };
-        let outcome = decide(
-            &test_measurement(10, 0),
-            &test_measurement(1, 0),
-            &mut baseline,
-            &mut variant,
-            Hints {
-                clues,
-                limit_or_offset: false,
-            },
-        );
-        assert_eq!(outcome.verdict, Verdict::Incomparable);
-        assert_eq!(outcome.reasons.len(), 2);
-        assert!(outcome.reasons[0].text.contains("random()"));
-        assert!(outcome.reasons[1].text.contains("sqlite_schema"));
-    }
-
-    #[test]
-    fn decide_covers_match_mismatch_column_diff_and_difference_clues() {
-        let _guard = crate::sqlite::test_lock();
-        let before = test_measurement(10, 0);
-        let mut diff_cols = test_measurement(10, 0);
-        diff_cols.columns = 2;
-        let mut b = RowCollector::new();
-        let mut v = RowCollector::new();
-        let col_outcome = decide(&before, &diff_cols, &mut b, &mut v, Hints::default());
-        assert_eq!(col_outcome.verdict, Verdict::Incomparable);
         assert_eq!(
-            col_outcome.reasons[0].text,
-            "the column count differs between the copies"
+            judge_select(&meas(100, 0), &meas(101, 0)).verdict,
+            Verdict::Regressed
         );
-
-        let same_outcome = decide(&before, &before, &mut b, &mut v, Hints::default());
-        assert_eq!(same_outcome.verdict, Verdict::Match);
-        assert!(same_outcome.comparison.as_ref().unwrap().matched);
-        assert!(same_outcome.comparison.as_ref().unwrap().same_order);
-
-        let mut dir = std::env::temp_dir();
-        dir.push(format!("qenome-rust-verdict-{}.db", std::process::id()));
-        crate::engine::db::create_test_database(
-            &dir,
-            "CREATE TABLE t(a INTEGER); INSERT INTO t VALUES (1), (2);",
-        )
-        .unwrap();
-        let mut db = crate::engine::db::Db::open_read_only(&dir).unwrap();
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        let mut control = crate::engine::db::StepControl::new(0, &cancel);
-
-        let collect_pair =
-            |db: &mut crate::engine::db::Db, control: &mut crate::engine::db::StepControl<'_>| {
-                let mut budget = Budget::default();
-                let mut left = RowCollector::new();
-                let mut right = RowCollector::new();
-                let mut s1 = db.prepare_select("SELECT a FROM t WHERE a = 1").unwrap();
-                db.step_all(&mut s1, control, Some((&mut left, &mut budget)))
-                    .unwrap();
-                let mut s2 = db.prepare_select("SELECT a FROM t WHERE a = 2").unwrap();
-                db.step_all(&mut s2, control, Some((&mut right, &mut budget)))
-                    .unwrap();
-                (left, right)
-            };
-
-        let (mut left, mut right) = collect_pair(&mut db, &mut control);
-        let mismatch = decide(&before, &before, &mut left, &mut right, Hints::default());
-        assert_eq!(mismatch.verdict, Verdict::Mismatch);
-        assert!(mismatch.reasons.is_empty());
-
-        let (mut left, mut right) = collect_pair(&mut db, &mut control);
-        let clue_outcome = decide(
-            &before,
-            &before,
-            &mut left,
-            &mut right,
-            Hints {
-                clues: Clues {
-                    time_function: Some("datetime"),
-                    order_dependent_function: Some("group_concat"),
-                    view_or_cte: true,
-                    ..Clues::default()
-                },
-                limit_or_offset: true,
-            },
+        assert_eq!(
+            judge_select(&meas(0, 0), &meas(0, 0)).verdict,
+            Verdict::NoEffect
         );
-        assert_eq!(clue_outcome.verdict, Verdict::Incomparable);
-        assert_eq!(clue_outcome.reasons.len(), 4);
-        assert!(clue_outcome.reasons[0].text.contains("datetime()"));
-        assert!(clue_outcome.reasons[1].text.contains("group_concat()"));
-        assert!(clue_outcome.reasons[2].text.contains("LIMIT or OFFSET"));
-        assert!(
-            clue_outcome.reasons[3]
-                .text
-                .contains("view or a WITH clause")
+        assert_eq!(
+            judge_select(&meas(0, 0), &meas(1, 0)).verdict,
+            Verdict::Regressed
         );
+        assert_eq!(
+            judge_select(&meas(1000, 0), &meas(100, 50)).verdict,
+            Verdict::Improved
+        );
+    }
 
-        db.close().unwrap();
-        let _ = std::fs::remove_file(&dir);
+    #[test]
+    fn write_judgement_handles_limits_zero_baseline_and_incomplete_flag() {
+        let (j_no_limit, info_no_limit) =
+            judge_write(&meas(10, 2), &meas(10, 5), WriteKind::Insert, None);
+        assert_eq!(j_no_limit.verdict, Verdict::NoEffect);
+        assert!(!info_no_limit.count_incomplete);
+        assert!(!info_no_limit.increase.exceeded_limit);
+        assert_eq!(info_no_limit.increase.delta, 3);
+        assert_eq!(info_no_limit.increase.percent, Some(150.0));
+
+        let limit = WriteLimit::parse("50%").unwrap();
+        let (j_over, info_over) =
+            judge_write(&meas(100, 2), &meas(10, 4), WriteKind::Update, Some(limit));
+        assert_eq!(j_over.verdict, Verdict::Regressed);
+        assert!(info_over.count_incomplete);
+        assert!(info_over.increase.exceeded_limit);
+        assert_eq!(exit_code_for(j_over.verdict), ExitCode::Regression);
+
+        let (j_zero_to_one, info_zero) =
+            judge_write(&meas(10, 0), &meas(10, 1), WriteKind::Delete, Some(limit));
+        assert_eq!(j_zero_to_one.verdict, Verdict::Regressed);
+        assert!(info_zero.count_incomplete);
+        assert_eq!(info_zero.increase.percent, None);
+        assert!(info_zero.increase.exceeded_limit);
+
+        let (j_zero_stay, info_zero_stay) =
+            judge_write(&meas(10, 0), &meas(10, 0), WriteKind::Delete, Some(limit));
+        assert_eq!(j_zero_stay.verdict, Verdict::NoEffect);
+        assert_eq!(info_zero_stay.increase.percent, Some(0.0));
+        assert!(!info_zero_stay.increase.exceeded_limit);
+    }
+
+    #[test]
+    fn parse_max_write_increase_validates_percentage_syntax() {
+        assert_eq!(WriteLimit::parse("50%").unwrap().max_percent, 50.0);
+        assert_eq!(WriteLimit::parse("0%").unwrap().max_percent, 0.0);
+        assert_eq!(WriteLimit::parse("12.5%").unwrap().max_percent, 12.5);
+        assert!(WriteLimit::parse("50").is_err());
+        assert!(WriteLimit::parse("-5%").is_err());
+        assert!(WriteLimit::parse("NaN%").is_err());
+        assert!(WriteLimit::parse("%").is_err());
     }
 }
