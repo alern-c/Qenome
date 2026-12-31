@@ -2,13 +2,15 @@
   "description": "An UPDATE that reads fewer rows with the index but writes one secondary-index entry per row.",
   "args": [
     "--bind",
-    "1:int:1235"
+    "1:int:1235",
+    "--max-write-increase",
+    "50%"
   ],
   "expect": {
-    "exit": 0,
-    "exit_code": 0,
+    "exit": 6,
+    "exit_code": 6,
     "result": "match",
-    "verdict": "needs-check",
+    "verdict": "regressed",
     "plan_changed": true,
     "baseline_plan": {
       "contains": [

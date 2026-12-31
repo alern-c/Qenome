@@ -28,20 +28,6 @@
       "direction": "decrease",
       "max_ratio": 0.1
     },
-    "rows_written": "same",
-    "sql_warnings": {
-      "contains": [
-        {
-          "code": "large_offset",
-          "plan_checked": false
-        }
-      ]
-    },
-    "human": {
-      "contains": [
-        "SQL warnings",
-        "large_offset"
-      ]
-    }
+    "rows_written": "same"
   }
 }

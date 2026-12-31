@@ -9,9 +9,8 @@
       "counts": {
         "improved": 1,
         "no_effect": 0,
-        "needs_check": 0,
+        "regressed": 0,
         "mismatch": 0,
-        "incomparable": 0,
         "timeout": 0,
         "not_judged": 0
       }

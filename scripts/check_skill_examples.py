@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ROOT = os.path.dirname(HERE)
 SKILL = os.path.join("skills", "qenome", "SKILL.md")
 MARKER = "# qenome-ci:"
+EXPECTED_SCHEMA_VERSION = 3
 
 
 def parse_examples(text):
@@ -91,11 +92,12 @@ def check_report(payload, spec, returncode):
     problems = []
     if not isinstance(payload, dict):
         return ["stdout JSON is not an object"]
-    if "batch_schema_version" in payload:
-        if payload.get("batch_schema_version") != 1:
-            problems.append("batch_schema_version is not 1")
-    elif payload.get("schema_version") != 2:
-        problems.append("schema_version is not 2")
+    if payload.get("schema_version") != EXPECTED_SCHEMA_VERSION:
+        problems.append("schema_version is not " + str(EXPECTED_SCHEMA_VERSION))
+    if not isinstance(payload.get("command"), str) or not payload.get("command"):
+        problems.append("command is missing")
+    if payload.get("ok") is not (returncode == 0):
+        problems.append("ok " + str(payload.get("ok")) + " does not match the process exit " + str(returncode))
     if payload.get("exit_code") != returncode:
         problems.append(
             "exit_code " + str(payload.get("exit_code")) + " does not match the process exit " + str(returncode)
@@ -127,8 +129,10 @@ def check_error(payload, spec, returncode):
     problems = []
     if not isinstance(payload, dict):
         return ["stderr JSON is not an object"]
-    if payload.get("schema_version") != 2:
-        problems.append("schema_version is not 2")
+    if payload.get("schema_version") != EXPECTED_SCHEMA_VERSION:
+        problems.append("schema_version is not " + str(EXPECTED_SCHEMA_VERSION))
+    if payload.get("ok") is not False:
+        problems.append("error ok is not false")
     if payload.get("exit_code") != returncode:
         problems.append(
             "error exit_code " + str(payload.get("exit_code")) + " does not match the process exit " + str(returncode)
@@ -191,9 +195,9 @@ def command_argv(command, binary):
 def self_test():
     text = (
         "```sh\n"
-        "npx qenome a --format json  # qenome-ci: run exit=0 stdout=report"
-        " verdict=improved fields=schema_version,verdict\n"
-        "npx qenome --d1 DB a b --format json  # qenome-ci: pending TODO(core): warnings are not emitted yet\n"
+        "npx qenome compare a b c --format json  # qenome-ci: run exit=0 stdout=report"
+        " verdict=improved fields=schema_version,command,ok,verdict\n"
+        "npx qenome compare --d1 DB a b --format json  # qenome-ci: pending TODO(core): needs local D1\n"
         "```\n"
     )
     found = parse_examples(text)
@@ -205,7 +209,7 @@ def self_test():
     ok = check_output(
         spec,
         0,
-        '{"schema_version": 2, "verdict": "improved", "exit_code": 0}\n',
+        '{"schema_version": 3, "command": "compare", "ok": true, "verdict": "improved", "exit_code": 0}\n',
         "",
     )
     if ok:
@@ -213,15 +217,15 @@ def self_test():
     stale = check_output(
         spec,
         0,
-        '{"schema_version": 1, "verdict": "improved", "exit_code": 0}\n',
+        '{"schema_version": 2, "command": "compare", "ok": true, "verdict": "improved", "exit_code": 0}\n',
         "",
     )
     if not stale:
-        return "schema_version 1 was accepted"
+        return "schema_version 2 was accepted"
     missing = check_output(
         spec,
         0,
-        '{"schema_version": 2, "exit_code": 0}\n',
+        '{"schema_version": 3, "command": "compare", "ok": true, "exit_code": 0}\n',
         "",
     )
     if not any("verdict" in item for item in missing):
@@ -237,7 +241,7 @@ def self_test():
         },
         4,
         "",
-        '{"schema_version": 2, "exit_code": 4,'
+        '{"schema_version": 3, "command": "compare", "ok": false, "exit_code": 4,'
         ' "error": {"code": "d1_config_not_found",'
         ' "message": "no wrangler config", "hint": "Pass --config"}}\n',
     )
@@ -247,35 +251,20 @@ def self_test():
         {
             "exit": 0,
             "stdout": "report",
-            "fields": ["batch_schema_version", "recommended", "summary.0.status"],
+            "fields": ["schema_version", "command", "recommended", "candidates.0.status"],
             "verdict": None,
             "result": None,
             "error": None,
         },
         0,
-        '{"batch_schema_version": 1, "exit_code": 0, "recommended": "c1.sql",'
-        ' "summary": [{"status": "compared"}], "results": []}\n',
+        '{"schema_version": 3, "command": "compare", "ok": true, "exit_code": 0, "recommended": "c1.sql",'
+        ' "candidates": [{"status": "compared"}], "results": []}\n',
         "",
     )
     if batch:
-        return "a matching batch report was rejected: " + "; ".join(batch)
-    stale_batch = check_output(
-        {
-            "exit": 0,
-            "stdout": "report",
-            "fields": ["batch_schema_version"],
-            "verdict": None,
-            "result": None,
-            "error": None,
-        },
-        0,
-        '{"batch_schema_version": 2, "exit_code": 0, "summary": [], "results": []}\n',
-        "",
-    )
-    if not stale_batch:
-        return "batch_schema_version 2 was accepted"
-    argv, problem = command_argv("npx qenome --d1 DB select.sql", "/opt/qenome")
-    if problem or argv != ["/opt/qenome", "--d1", "DB", "select.sql"]:
+        return "a matching manifest report was rejected: " + "; ".join(batch)
+    argv, problem = command_argv("npx qenome compare --d1 DB select.sql index.sql", "/opt/qenome")
+    if problem or argv != ["/opt/qenome", "compare", "--d1", "DB", "select.sql", "index.sql"]:
         return "npx qenome was not rewritten"
     return None
 
@@ -319,9 +308,10 @@ def main(argv):
             sys.stderr.write("usage: python3 scripts/check_skill_examples.py [--root DIR]\n")
             return 2
     root = os.path.abspath(root)
-    binary = os.path.join(root, "zig-out", "bin", "qenome")
+    name = "qenome.exe" if os.name == "nt" else "qenome"
+    binary = os.path.join(root, "target", "debug", name)
     if not os.path.isfile(binary):
-        sys.stderr.write("skill-examples: build qenome first (zig build)\n")
+        sys.stderr.write("skill-examples: build qenome first (cargo build)\n")
         return 1
     try:
         prepare_fixture(root)

@@ -31,19 +31,6 @@
       ]
     },
     "rows_read": "same",
-    "rows_written": "same",
-    "sql_warnings": {
-      "excludes": [
-        {
-          "code": "or_across_columns"
-        }
-      ]
-    },
-    "human": {
-      "excludes": [
-        "SQL warnings",
-        "or_across_columns"
-      ]
-    }
+    "rows_written": "same"
   }
 }

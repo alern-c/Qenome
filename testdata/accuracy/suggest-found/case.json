@@ -1,7 +1,6 @@
 {
   "description": "SQLite proposes an index for the lookup, and the recommended suggestion leads with the column.",
   "args": [
-    "--suggest",
     "--bind",
     "1:int:1235"
   ],

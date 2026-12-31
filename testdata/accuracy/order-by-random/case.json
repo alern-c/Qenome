@@ -29,20 +29,6 @@
       "direction": "decrease",
       "max_ratio": 0.01
     },
-    "rows_written": "same",
-    "sql_warnings": {
-      "contains": [
-        {
-          "code": "order_by_random",
-          "plan_checked": false
-        }
-      ]
-    },
-    "human": {
-      "contains": [
-        "SQL warnings",
-        "order_by_random"
-      ]
-    }
+    "rows_written": "same"
   }
 }

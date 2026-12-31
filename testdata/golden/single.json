@@ -1,5 +1,7 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
+  "command": "compare",
+  "ok": true,
   "exit_code": 0,
   "statement": "select",
   "verdict": "improved",
@@ -63,7 +65,6 @@
       "message": "The candidate index table has no non-empty sqlite_stat1 entry. Test an ANALYZE'd copy with representative data; this check does not run ANALYZE."
     }
   ],
-  "sql_warnings": [],
   "size_bytes": {
     "baseline": 5087232,
     "variant": 7258112,
@@ -78,12 +79,13 @@
     "qenome_version": "<version>",
     "sqlite_version": "3.54.1",
     "sqlite_source_id": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76",
-    "zig_version": "0.17.1",
+    "rust_version": "1.100.0",
     "build_mode": "<build-mode>",
     "os": "<os>",
     "arch": "<arch>",
     "work_dir_parent": "<work-dir-parent>"
   },
+  "local_measurement_note": "Measured on a local sandbox copy; this does not guarantee production D1 latency or billing.",
   "measurement": {
     "runs_per_copy": 0,
     "warmup": "1 per copy (the run whose rows were compared, not timed)",

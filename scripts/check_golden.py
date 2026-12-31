@@ -27,24 +27,27 @@ class Unusable(Exception):
 
 
 class Case:
-    __slots__ = ("name", "args", "exit_code")
+    __slots__ = ("name", "command", "args", "exit_code")
 
-    def __init__(self, name, args, exit_code=0):
+    def __init__(self, name, command, args, exit_code=0):
         self.name = name
+        self.command = command
         self.args = args
         self.exit_code = exit_code
 
     def argv(self):
-        return [FIXTURE] + self.args
+        return [self.command, FIXTURE] + self.args
 
 
 CASES = [
     Case(
         "single.human.txt",
+        "compare",
         ["testdata/cases/improved.sql", "testdata/cases/improved.index.sql", "--bind", "1:int:1234", "--runs", "0"],
     ),
     Case(
         "single.json",
+        "compare",
         [
             "testdata/cases/improved.sql",
             "testdata/cases/improved.index.sql",
@@ -58,6 +61,7 @@ CASES = [
     ),
     Case(
         "write.human.txt",
+        "compare",
         [
             "--write",
             "testdata/cases/write.sql",
@@ -71,6 +75,7 @@ CASES = [
     ),
     Case(
         "write.json",
+        "compare",
         [
             "--write",
             "testdata/cases/write.sql",
@@ -84,15 +89,17 @@ CASES = [
             "json",
         ],
     ),
-    Case("batch.human.txt", ["--batch", "testdata/batch.json"]),
-    Case("batch.json", ["--batch", "testdata/batch.json", "--format", "json"]),
+    Case("batch.human.txt", "compare", ["--manifest", "testdata/batch.json"]),
+    Case("batch.json", "compare", ["--manifest", "testdata/batch.json", "--format", "json"]),
     Case(
         "suggest.human.txt",
-        ["testdata/cases/improved.sql", "--bind", "1:int:1234", "--suggest"],
+        "suggest",
+        ["testdata/cases/improved.sql", "--bind", "1:int:1234"],
     ),
     Case(
         "suggest.json",
-        ["testdata/cases/improved.sql", "--bind", "1:int:1234", "--suggest", "--format", "json"],
+        "suggest",
+        ["testdata/cases/improved.sql", "--bind", "1:int:1234", "--format", "json"],
     ),
 ]
 
@@ -149,9 +156,9 @@ def binary_path(root, override=None):
             raise Unusable("there is no binary at " + path)
         return path
     name = "qenome.exe" if os.name == "nt" else "qenome"
-    path = os.path.join(root, "zig-out", "bin", name)
+    path = os.path.join(root, "target", "debug", name)
     if not os.path.isfile(path):
-        raise Unusable("there is no built binary at " + path + "; run zig build first")
+        raise Unusable("there is no built binary at " + path + "; run cargo build first")
     return path
 
 

@@ -3,18 +3,22 @@ Summary
   result rows   match (the same rows on both copies)
   returning rows 0 -> 0
   rows read     0 -> 0
-  rows written  1 -> 2
+  rows written  1 -> 2 (+1, +100.0%)
   rows changed  1 -> 1
   total changed 1 -> 1
   write runs    1 per copy (each run rolled back)
-  verdict       needs-check:
-                - the rows match and both copies read the same number of rows,
-                  but the variant writes more rows
+  verdict       no-effect: the RETURNING rows match, and both copies read the
+                same rows
+                - rows written increased from 1 to 2 (+1, +100.0%)
   query plan    the same on both copies
   time          not timed (write mode; every run is rolled back and no timing
                 rounds are run)
   db size       +2,170,880 bytes (+2.07 MiB; the whole database file, not the
                 index alone)
+  safety        The write ran on a sandbox copy and was rolled back; the
+                original database was not changed.
+  note          Measured on a local sandbox copy; this does not guarantee
+                production D1 latency or billing.
 
 Baseline vs variant           baseline         variant          change
   rows read                          0               0            same

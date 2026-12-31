@@ -82,7 +82,11 @@ def main():
 
     names = [case.name for case in checker.CASES]
     expect("every case has a unique name", len(names) == len(set(names)), names)
-    expect("every case uses the fixture", all(case.argv()[0] == checker.FIXTURE for case in checker.CASES), names)
+    expect(
+        "every case uses a v3 subcommand and the fixture",
+        all(case.argv()[0] in ("compare", "suggest") and case.argv()[1] == checker.FIXTURE for case in checker.CASES),
+        names,
+    )
     for name in names:
         path = os.path.join(ROOT, checker.GOLDEN_DIR, name)
         expect("the golden file exists: " + name, os.path.isfile(path), path)
