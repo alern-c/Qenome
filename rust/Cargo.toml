@@ -1,0 +1,5 @@
+[package]
+name = "qenome"
+version = "0.4.3"
+edition = "2024"
+license = "Apache-2.0"

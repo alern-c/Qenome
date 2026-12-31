@@ -3,6 +3,7 @@ zig-cache/
 zig-out/
 .zig-cache-global/
 dist/
+rust/target/
 
 *.o
 *.obj
