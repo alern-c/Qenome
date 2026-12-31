@@ -16,8 +16,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Rust (resolved from rust-toolchain.toml)
+      - name: Read Rust toolchain version
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Rust
         uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          components: rustfmt, clippy
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
@@ -37,8 +48,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Rust (resolved from rust-toolchain.toml)
+      - name: Read Rust toolchain version
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Rust
         uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          components: rustfmt, clippy
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
