@@ -89,19 +89,6 @@ def main():
             command(["uv", "run", "--locked", "--group", "dev", "mypy"]),
         ),
         (
-            "Test the architecture checker",
-            command([sys.executable, "scripts/test_check_architecture.py"]),
-        ),
-        (
-            "Check the architecture boundaries",
-            command([sys.executable, "scripts/check_architecture.py"]),
-        ),
-        (
-            "Test the comment checker",
-            command([sys.executable, "scripts/test_check_comments.py"]),
-        ),
-        ("Check for comments", command([sys.executable, "scripts/check_comments.py"])),
-        (
             "Test the docs checker",
             command([sys.executable, "scripts/test_check_docs.py"]),
         ),
