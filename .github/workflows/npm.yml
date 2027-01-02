@@ -160,6 +160,7 @@ jobs:
 
   smoke:
     needs: [detect, pack]
+    if: always() && !cancelled() && needs.detect.result == 'success' && needs.pack.result == 'success'
     strategy:
       fail-fast: false
       matrix:
