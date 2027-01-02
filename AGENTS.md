@@ -19,7 +19,7 @@ Commit messages, PR titles and bodies, issues, CHANGELOG and code comments are w
 - Python is formatted with `ruff format` (`line-length = 120` in `pyproject.toml`); the checks fail when a file would be reformatted.
 - The stages, and what each one covers, are listed once in [the development checks](CONTRIBUTING.md#development-checks).
 - A change to a verdict, plan reading, counters or warnings must keep `python3 scripts/check_accuracy.py` green, and a new rule needs a case in `testdata/accuracy/`.
-- A file must not grow past the line count its check records. Split the file instead of raising the number; raising it is a deliberate decision for a human.
+- Keep `README.md`, `README.ja.md`, and `AGENTS.md` within the line caps enforced by `scripts/check_docs.py`; split large source files instead of letting them grow.
 
 ## Workflow
 
@@ -39,13 +39,13 @@ The `pr-format` check in CI enforces the PR title and body on every pull request
 
 ## Architecture
 
-- The dependency order and the folder table are in [docs/architecture.md](docs/architecture.md). The source of truth is `scripts/check_architecture.py`; add every new file or folder to its tables.
-- The contract values (`SCHEMA_VERSION`, `ExitCode`, `CommandName`, `Verdict`, warning codes) are defined only in `src/contract.rs`; a second definition fails the check.
+- The dependency order and the folder table are in [docs/architecture.md](docs/architecture.md), maintained through Rust module visibility and code review; update that table when you add a file or folder.
+- The contract values (`SCHEMA_VERSION`, `ExitCode`, `CommandName`, `Verdict`, warning codes) are defined only in `src/contract.rs`; import them from `crate::contract` instead of redefining them.
 
 ## Documentation
 
 - The README is an index: an introduction, the first example, and links to `docs/`. Put details on a `docs/` page, with its `docs/ja/` pair unless the page is in `ENGLISH_ONLY_DOCS`.
-- Do not add comments to code. The source of truth is `scripts/check_comments.py`; when you add a new kind of file, check it or list it in `EXCLUDED_FILES`.
+- Do not add comments to code; this repository convention is maintained through code review.
 - When you add a page, register its English and Japanese pair in `scripts/check_docs.py`, or list an English-only page in `ENGLISH_ONLY_DOCS` and `UNPAIRED_DOCS`. That check owns the page list, the README line caps, the link, anchor and image checks, and the heading-pair check.
 
 ## npm
