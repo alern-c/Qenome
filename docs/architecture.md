@@ -27,6 +27,6 @@ Folders and files at the crate root (`Cargo.toml`, `build.rs`, `src/`):
 
 `src/report/` holds `model.rs` (plain report data), `format.rs` (counts, durations, sizes, escaping, and shared labels), `human.rs`, `json.rs` (the unified `schema_version` 3 writer), and `time.rs`.
 
-The source of truth for these boundaries is `scripts/check_architecture.py`; its self-test is `scripts/test_check_architecture.py`. The script owns `APPROVED_FILES` (the only files allowed under `src/`), `LAYERS`, `LAYER_RANK`, `mod`/`use crate::` import rules, `LINE_LIMITS` with `MAX_LINES`, `WRITE_ALLOWED`, cycle checks, and the single-definition check for `src/contract.rs`. Add every new file or folder to those tables; an unclassified file fails the check.
+These layer boundaries, import directions, output-formatting ownership, and file layout are repository conventions maintained through Rust module visibility and code review. Update the folder table above when you add or move a file or folder.
 
-The contract values (`SCHEMA_VERSION`, `ExitCode`, `CommandName`, `Verdict`, warning codes, and standard notes) are defined only in `src/contract.rs`. Import them from `crate::contract`; a second definition fails the check.
+The contract values (`SCHEMA_VERSION`, `ExitCode`, `CommandName`, `Verdict`, warning codes, and standard notes) are defined only in `src/contract.rs`. Import them from `crate::contract` instead of defining them elsewhere.

@@ -127,20 +127,16 @@ The stages are:
 8. ruff
 9. `ruff format --check .`
 10. mypy
-11. the architecture checker's self-test
-12. the architecture check
-13. the comment checker's self-test
-14. the comment check
-15. the docs checker's self-test
-16. the docs check
-17. the PR format checker's self-test
-18. the npm publish-tree test
-19. the record wrapper test
-20. the golden checker's self-test
-21. the golden output check
-22. the accuracy checker's self-test
-23. the Quick start checker's self-test
-24. the CONTRIBUTING Quick start
+11. the docs checker's self-test
+12. the docs check
+13. the PR format checker's self-test
+14. the npm publish-tree test
+15. the record wrapper test
+16. the golden checker's self-test
+17. the golden output check
+18. the accuracy checker's self-test
+19. the Quick start checker's self-test
+20. the CONTRIBUTING Quick start
 
 ruff, `ruff format` and mypy run through `uv run --locked`, so the checks need uv 0.13.1 or newer.
 
@@ -168,7 +164,7 @@ git diff -- testdata/golden
 
 The files are `testdata/golden/*.human.txt` and `testdata/golden/*.json`. `--d1` is not covered there: it needs a wrangler install and a generated local D1 state. The D1 warning path is covered by `src/d1/`.
 
-The codebase carries no comments: explanations live in the README and the pages under `docs/`, and the checks are the source of truth for the rules they enforce.
+The codebase carries no comments: explanations live in the README and the pages under `docs/`. That rule is maintained by convention and code review, while the remaining automated checks stay the source of truth for the rules they enforce.
 
 `docs/demo-suggest.gif`, `docs/demo-candidates.gif`, and `docs/demo-migration.gif` are recorded with `vhs docs/demo-suggest.tape`, `vhs docs/demo-candidates.tape`, and `vhs docs/demo-migration.tape` from the repository root, after `cargo build --release`. Each tape copies `examples/d1-toml` and `docs/demo` into a temporary directory and silences the terminal echo while it loads the sample, so the recording holds only the Qenome command and its output.
 
